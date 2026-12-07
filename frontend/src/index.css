@@ -2,29 +2,81 @@
 @tailwind components;
 @tailwind utilities;
 
-body {
-  margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  background-color: #f8fafc;
-  color: #0f172a;
+@layer base {
+  body {
+    margin: 0;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background-color: #FAF9F7;
+    color: #171923;
+  }
 }
 
-/* Custom badge and scrollbar helpers */
+@keyframes cfFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cfToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cfPulseSubtle {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+.cf-enter {
+  animation: cfFadeSlideUp 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.cf-toast-enter {
+  animation: cfToastIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.cf-skeleton {
+  animation: cfPulseSubtle 1.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cf-enter,
+  .cf-toast-enter,
+  .cf-skeleton {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Crisp warm-stone scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #F3EEEC;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #D5CCC7;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #9E8E88;
 }

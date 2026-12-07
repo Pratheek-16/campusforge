@@ -1,11 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth, DEMO_USERS } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { api } from '../api/client';
+import { BrandMark } from './BrandMark';
+import { CommandPalette } from './CommandPalette';
 import {
   Compass,
   Users,
   LayoutDashboard,
-  UserCheck,
+  User as UserIcon,
   Sparkles,
   Briefcase,
   Building,
@@ -13,324 +17,552 @@ import {
   X,
   LogOut,
   ChevronDown,
-  Layers
+  Search,
+  Bell,
+  Check,
+  LogIn,
 } from 'lucide-react';
 
-export const Navbar = () => {
+function getInitials(name) {
+  if (!name) return 'CF';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function getPageTitle(pathname, role) {
+  if (pathname.startsWith('/opportunities/')) return 'Opportunity Details';
+  if (pathname.startsWith('/opportunities')) return 'Opportunities';
+  if (pathname.startsWith('/teams/')) return 'Team Workspace';
+  if (pathname.startsWith('/teams')) return 'Teams';
+  if (pathname.startsWith('/dashboard')) return 'Dashboard';
+  if (pathname.startsWith('/recommendations')) return 'AI Fit & Feed';
+  if (pathname.startsWith('/profile')) return 'Profile';
+  if (pathname.startsWith('/organizer')) return 'Organizer Dashboard';
+  if (pathname.startsWith('/staff')) {
+    return role === 'ambassador' ? 'Campus Ambassador Portal' : 'Academic Coordinator Portal';
+  }
+  return 'CampusForge';
+}
+
+export const AppShell = ({ children }) => {
   const { user, role, logout, switchDemoAccount } = useAuth();
+  const { showToast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
+
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [demoMenuOpen, setDemoMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
 
-  const isActive = (path) => location.pathname === path;
+  const [notifications, setNotifications] = useState([]);
+  const [notifRead, setNotifRead] = useState(false);
 
-  const handleDemoSwitch = (email) => {
+  const demoRef = useRef(null);
+  const notifRef = useRef(null);
+
+  const isActive = (path) => {
+    if (path === '/opportunities') {
+      return location.pathname === '/' || location.pathname.startsWith('/opportunities');
+    }
+    return location.pathname.startsWith(path);
+  };
+
+  // Global Cmd+K / Ctrl+K shortcut
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+      if (e.key === 'Escape') {
+        setDemoMenuOpen(false);
+        setNotifOpen(false);
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Close popovers on outside click
+  useEffect(() => {
+    const onClickOutside = (e) => {
+      if (demoRef.current && !demoRef.current.contains(e.target)) {
+        setDemoMenuOpen(false);
+      }
+      if (notifRef.current && !notifRef.current.contains(e.target)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    return () => document.removeEventListener('mousedown', onClickOutside);
+  }, []);
+
+  // Fetch real notifications (upcoming deadlines + pending team actions) for students
+  useEffect(() => {
+    if (role !== 'student') {
+      setNotifications([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getDashboard()
+      .then((data) => {
+        if (cancelled || !data) return;
+        const items = [];
+        (data.pending_actions || []).forEach((act) => {
+          items.push({
+            id: `act-${act.request_id}`,
+            title: `${act.type === 'invite' ? 'Team invite' : 'Join request'}: ${act.team_name}`,
+            meta: `${act.user_name} · Pending response`,
+            to: '/dashboard',
+          });
+        });
+        (data.upcoming_deadlines || []).slice(0, 4).forEach((dl, idx) => {
+          items.push({
+            id: `dl-${idx}`,
+            title: dl.title,
+            meta: `Due ${new Date(dl.deadline).toLocaleDateString()} · ${dl.category || dl.type}`,
+            to: dl.opportunity_id ? `/opportunities/${dl.opportunity_id}` : '/dashboard',
+          });
+        });
+        setNotifications(items);
+        setNotifRead(false);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [role, user?.id]);
+
+  const handleDemoSwitch = async (demo) => {
     setDemoMenuOpen(false);
     setMobileMenuOpen(false);
-    switchDemoAccount(email);
+    try {
+      const switchedUser = await switchDemoAccount(demo.email);
+      if (switchedUser) {
+        showToast(`Switched to ${switchedUser.name} (${switchedUser.role})`);
+        if (switchedUser.role === 'organizer') {
+          navigate('/organizer');
+        } else if (switchedUser.role === 'ambassador' || switchedUser.role === 'coordinator') {
+          navigate('/staff');
+        } else if (
+          location.pathname.startsWith('/organizer') ||
+          location.pathname.startsWith('/staff')
+        ) {
+          navigate('/dashboard');
+        }
+      }
+    } catch (err) {
+      showToast(`Demo switch failed: ${err.message}`, 'error');
+    }
   };
 
   const handleLogout = () => {
     logout();
+    setMobileMenuOpen(false);
+    showToast('Signed out of CampusForge', 'info');
     navigate('/login');
   };
 
-  return (
-    <header className="bg-white border-b border-gray-200 sticky top-0 z-40 shadow-xs">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between h-16">
-          {/* Logo & Brand */}
-          <div className="flex items-center gap-6">
-            <Link to="/" className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white shadow-md shadow-indigo-100">
-                <Layers className="w-5 h-5" />
-              </div>
-              <div className="flex flex-col">
-                <span className="text-lg font-bold tracking-tight text-gray-900 leading-none">
-                  Campus<span className="text-indigo-600">Forge</span>
-                </span>
-                <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider mt-0.5">
-                  Opportunity & Collaboration
-                </span>
-              </div>
+  const navLinkClass = (active) =>
+    `flex items-center justify-between px-2.5 py-2 rounded transition-colors duration-state-change ${
+      active
+        ? 'bg-light-primary-container text-light-on-primary-container'
+        : 'text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low'
+    }`;
+
+  const renderNavContent = (onItemClick) => (
+    <div className="flex flex-col gap-5">
+      <nav aria-label="Primary navigation" className="flex flex-col gap-1">
+        <p className="px-2.5 pb-1 font-label text-label-md text-light-on-surface-variant">
+          Discover
+        </p>
+        <Link
+          to="/opportunities"
+          onClick={onItemClick}
+          className={navLinkClass(isActive('/opportunities'))}
+        >
+          <span className="flex items-center gap-2.5">
+            <Compass className="w-[18px] h-[18px]" />
+            <span className="font-label text-label-lg">Opportunities</span>
+          </span>
+        </Link>
+
+        {role === 'student' && (
+          <>
+            <Link to="/teams" onClick={onItemClick} className={navLinkClass(isActive('/teams'))}>
+              <span className="flex items-center gap-2.5">
+                <Users className="w-[18px] h-[18px]" />
+                <span className="font-label text-label-lg">Teams</span>
+              </span>
             </Link>
+            <Link
+              to="/dashboard"
+              onClick={onItemClick}
+              className={navLinkClass(isActive('/dashboard'))}
+            >
+              <span className="flex items-center gap-2.5">
+                <LayoutDashboard className="w-[18px] h-[18px]" />
+                <span className="font-label text-label-lg">Dashboard</span>
+              </span>
+            </Link>
+            <Link
+              to="/recommendations"
+              onClick={onItemClick}
+              className={navLinkClass(isActive('/recommendations'))}
+            >
+              <span className="flex items-center gap-2.5">
+                <Sparkles className="w-[18px] h-[18px]" />
+                <span className="font-label text-label-lg">AI Fit &amp; Feed</span>
+              </span>
+              <span className="w-1.5 h-1.5 rounded-full bg-brand-indigo" aria-hidden="true" />
+            </Link>
+            <Link
+              to="/profile"
+              onClick={onItemClick}
+              className={navLinkClass(isActive('/profile'))}
+            >
+              <span className="flex items-center gap-2.5">
+                <UserIcon className="w-[18px] h-[18px]" />
+                <span className="font-label text-label-lg">Profile</span>
+              </span>
+            </Link>
+          </>
+        )}
+      </nav>
 
-            {/* Desktop Navigation Links */}
-            <nav className="hidden md:flex items-center gap-1 ml-4">
-              <Link
-                to="/opportunities"
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                  isActive('/opportunities') || isActive('/')
-                    ? 'bg-indigo-50 text-indigo-700 font-semibold'
-                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-                }`}
-              >
-                <Compass className="w-4 h-4" />
-                Opportunities
-              </Link>
+      {(role === 'organizer' || role === 'ambassador' || role === 'coordinator') && (
+        <nav aria-label="Workspace portals" className="flex flex-col gap-1">
+          <p className="px-2.5 pb-1 font-label text-label-md text-light-on-surface-variant">
+            Portals
+          </p>
+          {role === 'organizer' && (
+            <Link
+              to="/organizer"
+              onClick={onItemClick}
+              className={navLinkClass(isActive('/organizer'))}
+            >
+              <span className="flex items-center gap-2.5">
+                <Briefcase className="w-[18px] h-[18px]" />
+                <span className="font-label text-label-lg">Organizer</span>
+              </span>
+            </Link>
+          )}
+          {(role === 'ambassador' || role === 'coordinator') && (
+            <Link to="/staff" onClick={onItemClick} className={navLinkClass(isActive('/staff'))}>
+              <span className="flex items-center gap-2.5">
+                <Building className="w-[18px] h-[18px]" />
+                <span className="font-label text-label-lg">
+                  {role === 'ambassador' ? 'Ambassador Hub' : 'Coordinator'}
+                </span>
+              </span>
+            </Link>
+          )}
+        </nav>
+      )}
+    </div>
+  );
 
-              {role === 'student' && (
-                <>
-                  <Link
-                    to="/teams"
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                      isActive('/teams')
-                        ? 'bg-indigo-50 text-indigo-700 font-semibold'
-                        : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-                    }`}
-                  >
-                    <Users className="w-4 h-4" />
-                    Teams
-                  </Link>
-                  <Link
-                    to="/dashboard"
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                      isActive('/dashboard')
-                        ? 'bg-indigo-50 text-indigo-700 font-semibold'
-                        : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-                    }`}
-                  >
-                    <LayoutDashboard className="w-4 h-4" />
-                    My Dashboard
-                  </Link>
-                  <Link
-                    to="/profile"
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                      isActive('/profile')
-                        ? 'bg-indigo-50 text-indigo-700 font-semibold'
-                        : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-                    }`}
-                  >
-                    <UserCheck className="w-4 h-4" />
-                    Profile
-                  </Link>
-                  <Link
-                    to="/recommendations"
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                      isActive('/recommendations')
-                        ? 'bg-indigo-50 text-indigo-700 font-semibold'
-                        : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-                    }`}
-                  >
-                    <Sparkles className="w-4 h-4 text-amber-500" />
-                    AI Fit & Feed
-                  </Link>
-                </>
-              )}
+  const renderSidebarFooter = (onItemClick) => (
+    <div className="p-4 border-t border-light-outline-variant flex flex-col gap-3">
+      {user ? (
+        <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded bg-light-surface-container-low border border-light-outline-variant">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-full bg-light-primary-container text-light-on-primary-container flex items-center justify-center shrink-0 font-label text-label-md">
+              {getInitials(user.name)}
+            </div>
+            <div className="min-w-0">
+              <p className="font-label text-label-lg text-light-on-surface truncate">
+                {user.name}
+              </p>
+              <p className="font-label text-label-md text-light-on-surface-variant truncate capitalize">
+                {user.role}
+                {user.department ? ` · ${user.department}` : ''}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            title="Sign out"
+            aria-label="Sign out"
+            className="p-1.5 rounded text-light-on-surface-variant hover:text-light-error hover:bg-light-error-container transition-colors shrink-0"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          <Link
+            to="/login"
+            onClick={onItemClick}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-lg transition-colors"
+          >
+            <LogIn className="w-4 h-4" />
+            <span>Sign in</span>
+          </Link>
+          <Link
+            to="/register"
+            onClick={onItemClick}
+            className="w-full inline-flex items-center justify-center px-3 py-2 rounded bg-light-surface border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container-low font-label text-label-lg transition-colors"
+          >
+            Create account
+          </Link>
+        </div>
+      )}
+    </div>
+  );
 
-              {role === 'organizer' && (
-                <Link
-                  to="/organizer"
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    isActive('/organizer')
-                      ? 'bg-indigo-50 text-indigo-700 font-semibold'
-                      : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-                  }`}
-                >
-                  <Briefcase className="w-4 h-4" />
-                  Organizer Workspace
-                </Link>
-              )}
+  const pageTitle = getPageTitle(location.pathname, role);
+  const unreadCount = notifRead ? 0 : notifications.length;
 
-              {(role === 'ambassador' || role === 'coordinator') && (
-                <Link
-                  to="/staff"
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    isActive('/staff')
-                      ? 'bg-indigo-50 text-indigo-700 font-semibold'
-                      : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-                  }`}
-                >
-                  <Building className="w-4 h-4" />
-                  Staff Portal
-                </Link>
-              )}
-            </nav>
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row bg-light-background text-light-on-background">
+      {/* Persistent Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:w-64 lg:shrink-0 flex-col justify-between bg-light-surface border-r border-light-outline-variant h-screen sticky top-0 self-start">
+        <div className="p-4 flex flex-col gap-5 overflow-y-auto">
+          <Link
+            to="/opportunities"
+            className="px-2 py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-indigo"
+          >
+            <BrandMark
+              subtitle={user?.college || 'Student Platform'}
+              badge="MVP"
+            />
+          </Link>
+          {renderNavContent(undefined)}
+        </div>
+        {renderSidebarFooter(undefined)}
+      </aside>
+
+      {/* Main Workspace Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Sticky Top Bar */}
+        <header className="sticky top-0 z-20 bg-light-surface border-b border-light-outline-variant px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+              className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded border border-light-outline-variant bg-light-surface text-light-on-surface hover:bg-light-surface-container-low"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="lg:hidden font-title text-title-md text-light-on-surface">
+                CampusForge
+              </span>
+              <span className="lg:hidden text-light-outline-variant" aria-hidden="true">
+                /
+              </span>
+              <span className="font-label text-label-lg text-light-on-surface-variant truncate">
+                {pageTitle}
+              </span>
+            </div>
           </div>
 
-          {/* Right Header: Role badge, Demo Switcher, User Menu */}
-          <div className="hidden md:flex items-center gap-3">
-            {/* Quick Demo Switcher */}
-            <div className="relative">
+          <div className="flex items-center gap-2.5 shrink-0">
+            {/* Quick Find (Cmd+K) Trigger */}
+            <button
+              type="button"
+              onClick={() => setCmdOpen(true)}
+              className="hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded bg-light-surface-container-low border border-light-outline-variant text-light-on-surface-variant hover:text-light-on-surface hover:border-light-outline transition-colors duration-state-change"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="font-label text-label-md">Quick find</span>
+              <kbd className="font-mono text-mono-sm bg-light-surface border border-light-outline-variant px-1.5 py-0.5 rounded-sm">
+                ⌘K
+              </kbd>
+            </button>
+
+            {/* Demo Switcher Dropdown */}
+            <div className="relative" ref={demoRef}>
               <button
-                onClick={() => setDemoMenuOpen(!demoMenuOpen)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100 transition-colors cursor-pointer"
-                title="Switch demo account to evaluate different role journeys"
+                type="button"
+                onClick={() => {
+                  setDemoMenuOpen((prev) => !prev);
+                  setNotifOpen(false);
+                }}
+                aria-expanded={demoMenuOpen}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-light-surface-container-low border border-light-outline-variant hover:border-light-outline transition-colors duration-state-change"
+                title="Switch between seeded demo personas"
               >
-                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-                <span>Demo Switcher</span>
-                <ChevronDown className="w-3.5 h-3.5" />
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${user ? 'bg-success' : 'bg-warning'}`}
+                  aria-hidden="true"
+                />
+                <span className="font-label text-label-md text-light-on-surface capitalize">
+                  {user ? user.role : 'Demo switcher'}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 text-light-on-surface-variant" />
               </button>
 
               {demoMenuOpen && (
-                <div className="absolute right-0 mt-2 w-72 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-50 animate-in fade-in slide-in-from-top-1">
-                  <div className="px-3 py-1 text-[11px] font-bold text-gray-400 uppercase tracking-wider">
-                    Select Test Persona
+                <div className="absolute right-0 mt-2 w-72 bg-light-surface border border-light-outline-variant rounded-md shadow-lg py-1.5 z-30 cf-enter">
+                  <div className="px-3 py-1.5 border-b border-light-outline-variant flex items-center justify-between">
+                    <span className="font-label text-label-md text-light-on-surface-variant">
+                      Switch demo persona
+                    </span>
+                    <span className="font-mono text-mono-sm text-light-on-surface-variant">
+                      Demo@123
+                    </span>
                   </div>
-                  {DEMO_USERS.map((demo) => (
-                    <button
-                      key={demo.email}
-                      onClick={() => handleDemoSwitch(demo.email)}
-                      className={`w-full text-left px-3 py-2 text-xs flex flex-col hover:bg-indigo-50 transition-colors ${
-                        user?.email === demo.email ? 'bg-indigo-50/70 border-l-2 border-indigo-600' : ''
-                      }`}
-                    >
-                      <span className="font-semibold text-gray-800">{demo.label}</span>
-                      <span className="text-[10px] text-gray-500">{demo.email}</span>
-                    </button>
-                  ))}
+                  <div className="py-1 max-h-[28rem] overflow-y-auto">
+                    {DEMO_USERS.map((demo) => {
+                      const active = user?.email === demo.email;
+                      return (
+                        <button
+                          key={demo.email}
+                          type="button"
+                          onClick={() => handleDemoSwitch(demo)}
+                          className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition-colors duration-state-change ${
+                            active
+                              ? 'bg-light-primary-container text-light-on-primary-container'
+                              : 'text-light-on-surface hover:bg-light-surface-container-low'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <span className="font-label text-label-lg block truncate">
+                              {demo.label}
+                            </span>
+                            <span className="font-mono text-mono-sm text-light-on-surface-variant block truncate">
+                              {demo.email}
+                            </span>
+                          </div>
+                          {active && <Check className="w-4 h-4 text-light-primary shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
 
-            {/* User Info / Role Badge */}
-            {user ? (
-              <div className="flex items-center gap-3 pl-2 border-l border-gray-200">
-                <div className="flex flex-col text-right">
-                  <span className="text-xs font-semibold text-gray-900 leading-tight">{user.name}</span>
-                  <span className="text-[10px] font-medium uppercase tracking-wide text-indigo-600">
-                    {user.role}
-                  </span>
-                </div>
+            {/* Notifications Popover */}
+            {role === 'student' && (
+              <div className="relative" ref={notifRef}>
                 <button
-                  onClick={handleLogout}
-                  className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                  title="Logout"
+                  type="button"
+                  onClick={() => {
+                    setNotifOpen((prev) => !prev);
+                    setDemoMenuOpen(false);
+                  }}
+                  aria-label={`Notifications (${unreadCount} unread)`}
+                  aria-expanded={notifOpen}
+                  className="relative inline-flex items-center justify-center w-9 h-9 rounded border border-light-outline-variant bg-light-surface text-light-on-surface-variant hover:text-light-primary hover:border-light-primary transition-colors duration-state-change"
                 >
-                  <LogOut className="w-4 h-4" />
+                  <Bell className="w-4 h-4" />
+                  {unreadCount > 0 && (
+                    <span
+                      className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-brand-indigo"
+                      aria-hidden="true"
+                    />
+                  )}
                 </button>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2">
-                <Link
-                  to="/login"
-                  className="px-3.5 py-1.5 text-xs font-medium text-gray-700 hover:text-gray-900 rounded-lg hover:bg-gray-100"
-                >
-                  Login
-                </Link>
-                <Link
-                  to="/register"
-                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-xs"
-                >
-                  Sign Up
-                </Link>
+
+                {notifOpen && (
+                  <div className="absolute right-0 mt-2 w-80 bg-light-surface border border-light-outline-variant rounded-md shadow-lg z-30 overflow-hidden cf-enter">
+                    <div className="px-4 py-3 border-b border-light-outline-variant flex items-center justify-between">
+                      <span className="font-title text-title-md text-light-on-surface">
+                        Notifications
+                      </span>
+                      {notifications.length > 0 && !notifRead && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNotifRead(true);
+                            setNotifOpen(false);
+                          }}
+                          className="font-label text-label-md text-light-primary hover:underline"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
+                    <div className="divide-y divide-light-outline-variant max-h-72 overflow-y-auto">
+                      {notifications.length === 0 ? (
+                        <div className="px-4 py-6 text-center font-body text-body-md text-light-on-surface-variant">
+                          No urgent deadlines or team invitations right now.
+                        </div>
+                      ) : (
+                        notifications.map((n) => (
+                          <Link
+                            key={n.id}
+                            to={n.to}
+                            onClick={() => setNotifOpen(false)}
+                            className="block px-4 py-3 hover:bg-light-surface-container-low transition-colors duration-state-change"
+                          >
+                            <p className="font-label text-label-lg text-light-on-surface truncate">
+                              {n.title}
+                            </p>
+                            <p className="font-label text-label-md text-light-on-surface-variant mt-0.5 truncate">
+                              {n.meta}
+                            </p>
+                          </Link>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
-          </div>
 
-          {/* Mobile menu button */}
-          <div className="flex md:hidden items-center gap-2">
-            <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 rounded-lg text-gray-600 hover:text-gray-900 hover:bg-gray-100"
-            >
-              {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-            </button>
+            {/* Quick Auth link when logged out */}
+            {!user && (
+              <Link
+                to="/login"
+                className="hidden sm:inline-flex items-center px-3 py-1.5 rounded bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-lg transition-colors duration-state-change"
+              >
+                Sign in
+              </Link>
+            )}
           </div>
-        </div>
+        </header>
+
+        <main className="flex-1">{children}</main>
+
+        {/* Subtle Architectural Footer */}
+        <footer className="bg-light-surface border-t border-light-outline-variant py-4 px-4 sm:px-6 lg:px-8">
+          <div className="max-w-[1200px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 font-label text-label-md text-light-on-surface-variant">
+            <span>CampusForge · Student Opportunity &amp; Collaboration Platform</span>
+            <span className="font-mono text-mono-sm">
+              Deterministic Rule-Based Matching &amp; Real-Time Edge Enforcement
+            </span>
+          </div>
+        </footer>
       </div>
 
-      {/* Mobile menu dropdown */}
+      {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-gray-200 bg-white px-4 pt-3 pb-6 space-y-3">
-          {/* User info */}
-          {user && (
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <div>
-                <p className="text-sm font-bold text-gray-900">{user.name}</p>
-                <p className="text-xs text-gray-500">{user.email} · <span className="font-semibold text-indigo-600 uppercase">{user.role}</span></p>
-              </div>
-              <button
-                onClick={handleLogout}
-                className="text-xs font-medium text-rose-600 bg-rose-50 px-2.5 py-1.5 rounded-md"
-              >
-                Sign Out
-              </button>
-            </div>
-          )}
-
-          {/* Mobile links */}
-          <nav className="flex flex-col gap-1">
-            <Link
-              to="/opportunities"
-              onClick={() => setMobileMenuOpen(false)}
-              className="px-3 py-2 rounded-lg text-sm font-medium text-gray-800 hover:bg-gray-50"
-            >
-              🧭 Opportunities Directory
-            </Link>
-            {role === 'student' && (
-              <>
-                <Link
-                  to="/teams"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="px-3 py-2 rounded-lg text-sm font-medium text-gray-800 hover:bg-gray-50"
-                >
-                  👥 Project Teams
-                </Link>
-                <Link
-                  to="/dashboard"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="px-3 py-2 rounded-lg text-sm font-medium text-gray-800 hover:bg-gray-50"
-                >
-                  📊 My Dashboard
-                </Link>
-                <Link
-                  to="/profile"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="px-3 py-2 rounded-lg text-sm font-medium text-gray-800 hover:bg-gray-50"
-                >
-                  👤 My Profile & Resume
-                </Link>
-                <Link
-                  to="/recommendations"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="px-3 py-2 rounded-lg text-sm font-medium text-gray-800 hover:bg-gray-50"
-                >
-                  ✨ AI Fit & Recommendations
-                </Link>
-              </>
-            )}
-            {role === 'organizer' && (
-              <Link
-                to="/organizer"
-                onClick={() => setMobileMenuOpen(false)}
-                className="px-3 py-2 rounded-lg text-sm font-medium text-gray-800 hover:bg-gray-50"
-              >
-                💼 Organizer Workspace
-              </Link>
-            )}
-            {(role === 'ambassador' || role === 'coordinator') && (
-              <Link
-                to="/staff"
-                onClick={() => setMobileMenuOpen(false)}
-                className="px-3 py-2 rounded-lg text-sm font-medium text-gray-800 hover:bg-gray-50"
-              >
-                🏛️ Staff Portal
-              </Link>
-            )}
-          </nav>
-
-          {/* Mobile Demo Persona Switcher */}
-          <div className="pt-2 border-t border-gray-100">
-            <span className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-2">
-              Quick Role Switcher (For Mentors)
-            </span>
-            <div className="grid grid-cols-1 gap-1">
-              {DEMO_USERS.map((demo) => (
+        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true">
+          <div
+            className="fixed inset-0 bg-light-inverse-surface/40"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative w-72 max-w-[85vw] bg-light-surface h-full border-r border-light-outline-variant flex flex-col justify-between z-50">
+            <div className="p-4 flex flex-col gap-5 overflow-y-auto">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <BrandMark subtitle={user?.college || 'Student Platform'} />
                 <button
-                  key={demo.email}
-                  onClick={() => handleDemoSwitch(demo.email)}
-                  className="text-left px-3 py-1.5 text-xs rounded-md bg-gray-50 hover:bg-indigo-50 font-medium text-gray-700 flex justify-between"
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Close navigation menu"
+                  className="p-1.5 rounded text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low"
                 >
-                  <span>{demo.label}</span>
-                  {user?.email === demo.email && <span className="text-indigo-600 font-bold">✓ Active</span>}
+                  <X className="w-5 h-5" />
                 </button>
-              ))}
+              </div>
+              {renderNavContent(() => setMobileMenuOpen(false))}
             </div>
-          </div>
+            {renderSidebarFooter(() => setMobileMenuOpen(false))}
+          </aside>
         </div>
       )}
-    </header>
+
+      <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
+    </div>
   );
 };

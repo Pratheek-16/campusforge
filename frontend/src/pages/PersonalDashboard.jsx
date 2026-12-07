@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { StatusBadge } from '../components/StatusBadge';
 import { EmptyState } from '../components/EmptyState';
 import {
@@ -11,22 +12,23 @@ import {
   CheckSquare,
   Clock,
   Calendar,
-  AlertTriangle,
-  ChevronRight,
-  ExternalLink,
-  Sparkles,
+  ArrowRight,
   Inbox,
   Ticket,
   MapPin,
-  IndianRupee,
-  CheckCircle2
+  Copy,
+  CheckCircle2,
 } from 'lucide-react';
 
 export const PersonalDashboard = () => {
   const { user } = useAuth();
+  const { showToast } = useToast();
+  const navigate = useNavigate();
+
   const [dashboard, setDashboard] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [myTickets, setMyTickets] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [copiedTicket, setCopiedTicket] = useState(null);
 
   const fetchDashboard = async () => {
     setLoading(true);
@@ -36,9 +38,10 @@ export const PersonalDashboard = () => {
         api.getMyTickets().catch(() => []),
       ]);
       setDashboard(data);
-      setMyTickets(tickets || []);
+      setMyTickets(Array.isArray(tickets) ? tickets : []);
     } catch (err) {
       console.error('Failed to load dashboard:', err);
+      showToast('Failed to load personal dashboard', 'error');
     } finally {
       setLoading(false);
     }
@@ -51,15 +54,30 @@ export const PersonalDashboard = () => {
   const handleRequestAction = async (requestId, choice) => {
     try {
       await api.updateTeamRequest(requestId, choice);
-      alert(`Request has been ${choice}!`);
+      showToast(`Team request ${choice}`);
       fetchDashboard();
     } catch (err) {
-      alert(`Action failed: ${err.message}`);
+      showToast(`Action failed: ${err.message}`, 'error');
     }
   };
 
+  const handleCopyTicket = (code) => {
+    navigator.clipboard.writeText(code);
+    setCopiedTicket(code);
+    showToast(`Copied ticket ${code}`);
+    setTimeout(() => setCopiedTicket(null), 2000);
+  };
+
   if (loading) {
-    return <div className="max-w-7xl mx-auto py-12 text-center text-gray-500">Loading personal dashboard...</div>;
+    return (
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col gap-6">
+        <div className="h-20 bg-light-surface border border-light-outline-variant rounded-md cf-skeleton" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8 h-72 bg-light-surface border border-light-outline-variant rounded-md cf-skeleton" />
+          <div className="lg:col-span-4 h-72 bg-light-surface border border-light-outline-variant rounded-md cf-skeleton" />
+        </div>
+      </div>
+    );
   }
 
   const {
@@ -68,52 +86,68 @@ export const PersonalDashboard = () => {
     teams = [],
     my_tasks = [],
     upcoming_deadlines = [],
-    pending_actions = []
+    pending_actions = [],
   } = dashboard || {};
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
-          Welcome back, {user?.name || 'Student'}
-        </h1>
-        <p className="text-xs sm:text-sm text-gray-500 mt-1">
-          Your centralized progress console: track saved deadlines, review organizer decisions, and manage project tasks.
-        </p>
-      </div>
+    <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col gap-6">
+      {/* Greeting Header */}
+      <section className="flex flex-col md:flex-row md:items-end justify-between gap-4 cf-enter">
+        <div>
+          <h1 className="font-headline text-headline-lg text-light-on-surface">
+            Welcome back, {user?.name || 'Student'}
+          </h1>
+          <p className="font-body text-body-lg text-light-on-surface-variant mt-1">
+            {upcoming_deadlines.length} upcoming deadline{upcoming_deadlines.length === 1 ? '' : 's'} in the next 14 days ·{' '}
+            {my_tasks.length} assigned task{my_tasks.length === 1 ? '' : 's'} ·{' '}
+            {applications.length} application{applications.length === 1 ? '' : 's'}
+          </p>
+        </div>
+        <Link
+          to="/opportunities"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-lg transition-colors shrink-0 self-start md:self-auto"
+        >
+          <span>Browse opportunities</span>
+          <ArrowRight className="w-4 h-4" />
+        </Link>
+      </section>
 
-      {/* PENDING ACTIONS (Team Invites / Join Requests) */}
+      {/* Pending Team Invitations & Join Requests */}
       {pending_actions.length > 0 && (
-        <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 shadow-xs">
-          <h2 className="text-xs font-bold text-indigo-900 uppercase tracking-wider mb-3 flex items-center gap-1.5">
-            <Inbox className="w-4 h-4 text-indigo-600" />
-            Pending Team Invitations & Requests ({pending_actions.length})
-          </h2>
-          <div className="space-y-2">
+        <section className="bg-light-primary-container border border-light-outline-variant rounded-md p-5 flex flex-col gap-3 cf-enter">
+          <div className="flex items-center justify-between">
+            <h2 className="font-title text-title-md text-light-on-primary-container flex items-center gap-2">
+              <Inbox className="w-4 h-4 text-light-primary" />
+              Pending team invitations &amp; requests ({pending_actions.length})
+            </h2>
+          </div>
+          <div className="space-y-2.5">
             {pending_actions.map((act) => (
               <div
                 key={act.request_id}
-                className="bg-white p-3 rounded-xl border border-indigo-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                className="bg-light-surface border border-light-outline-variant rounded p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
                 <div>
-                  <span className="font-bold text-gray-900">
-                    {act.type === 'invite' ? 'Invitation to join' : 'Join request for'} {act.team_name}
-                  </span>
-                  <span className="text-gray-500 block text-[11px]">
-                    Candidate: {act.user_name} • Requested {new Date(act.created_at).toLocaleDateString()}
-                  </span>
+                  <p className="font-title text-title-md text-light-on-surface">
+                    {act.type === 'invite' ? 'Invitation to join' : 'Join request for'}{' '}
+                    {act.team_name}
+                  </p>
+                  <p className="font-label text-label-md text-light-on-surface-variant">
+                    {act.user_name} · Requested {new Date(act.created_at).toLocaleDateString()}
+                  </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
+                    type="button"
                     onClick={() => handleRequestAction(act.request_id, 'declined')}
-                    className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-lg cursor-pointer"
+                    className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low text-light-on-surface font-label text-label-md transition-colors"
                   >
                     Decline
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleRequestAction(act.request_id, 'accepted')}
-                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-2xs cursor-pointer"
+                    className="px-3 py-1.5 rounded bg-light-primary hover:bg-light-on-primary-container text-light-on-primary font-label text-label-md transition-colors"
                   >
                     Accept
                   </button>
@@ -121,262 +155,311 @@ export const PersonalDashboard = () => {
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* UPCOMING DEADLINES TICKER (Next 14 Days) */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs">
-        <h2 className="text-base font-bold text-gray-900 mb-4 pb-2 border-b border-gray-100 flex items-center gap-2">
-          <Clock className="w-4 h-4 text-amber-500" />
-          Critical Deadlines (Next 14 Days)
-        </h2>
+      {/* Main 12-Column Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left 8 Columns */}
+        <div className="lg:col-span-8 flex flex-col gap-6 cf-enter" style={{ animationDelay: '40ms' }}>
+          {/* Applications Table */}
+          <section className="bg-light-surface border border-light-outline-variant rounded-md p-6 flex flex-col gap-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-light-on-surface flex items-center gap-2">
+                <Send className="w-5 h-5 text-light-primary" />
+                My Applications
+              </h2>
+              <span className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
+                {applications.length} total
+              </span>
+            </div>
 
-        {upcoming_deadlines.length === 0 ? (
-          <p className="text-xs text-gray-400 py-3 text-center">No upcoming deadlines in the next 14 days.</p>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {upcoming_deadlines.map((item, idx) => (
-              <div key={idx} className="p-3 bg-gray-50/80 rounded-xl border border-gray-200 flex flex-col justify-between text-xs">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">
-                      {item.type}
-                    </span>
-                    <span className="text-[11px] font-bold text-amber-700">
-                      {new Date(item.deadline).toLocaleDateString()}
-                    </span>
-                  </div>
-                  <h4 className="font-bold text-gray-900 line-clamp-1">{item.title}</h4>
-                </div>
-                <div className="mt-2 text-[11px] text-gray-500 flex justify-between items-center">
-                  <span>{item.category}</span>
-                  <StatusBadge status={item.status} />
-                </div>
+            {applications.length === 0 ? (
+              <EmptyState
+                icon={Send}
+                title="No applications submitted yet"
+                description="Discover an internship that matches your skills and submit your application."
+                actionLabel="Browse opportunities"
+                onAction={() => navigate('/opportunities')}
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-light-outline-variant font-label text-label-md text-light-on-surface-variant">
+                      <th className="pb-2.5 font-medium">Opportunity</th>
+                      <th className="pb-2.5 font-medium">Skill match</th>
+                      <th className="pb-2.5 font-medium">Applied</th>
+                      <th className="pb-2.5 font-medium text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-light-outline-variant font-body text-body-md">
+                    {applications.map((app) => (
+                      <tr key={app.id} className="hover:bg-light-surface-container-low/60">
+                        <td className="py-3 pr-3 font-medium text-light-on-surface">
+                          <Link
+                            to={`/opportunities/${app.opportunity_id}`}
+                            className="hover:text-light-primary transition-colors"
+                          >
+                            {app.opportunity_title}
+                          </Link>
+                        </td>
+                        <td className="py-3 pr-3 font-mono text-mono-sm text-on-success-container tabular-nums">
+                          {app.matched_skill_count} matched
+                        </td>
+                        <td className="py-3 pr-3 text-light-on-surface-variant tabular-nums">
+                          {new Date(app.applied_at).toLocaleDateString()}
+                        </td>
+                        <td className="py-3 text-right">
+                          <StatusBadge status={app.status} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
+            )}
+          </section>
 
-      {/* 2-COLUMN GRID: Applications & Saved Items */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Applications */}
-        <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs">
-          <div className="flex items-center justify-between mb-4 pb-2 border-b border-gray-100">
-            <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <Send className="w-4 h-4 text-indigo-600" />
-              My Applications ({applications.length})
-            </h2>
-            <Link to="/opportunities" className="text-xs text-indigo-600 font-semibold hover:underline">
-              Find More →
-            </Link>
-          </div>
-
-          {applications.length === 0 ? (
-            <EmptyState
-              icon={Send}
-              title="No applications submitted yet"
-              description="Discover an internship that matches your skills and submit your application."
-              actionLabel="Browse Opportunities"
-              onAction={() => window.location.href = '/opportunities'}
-            />
-          ) : (
-            <div className="space-y-3">
-              {applications.map((app) => (
-                <div key={app.id} className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/50 flex flex-col justify-between text-xs">
-                  <div className="flex items-start justify-between gap-2 mb-1">
-                    <span className="font-bold text-gray-900">{app.opportunity_title}</span>
-                    <StatusBadge status={app.status} />
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-gray-500 mt-2">
-                    <span>Applied: {new Date(app.applied_at).toLocaleDateString()}</span>
-                    <span className="text-emerald-700 font-semibold">
-                      {app.matched_skill_count} matched skills
-                    </span>
-                  </div>
-                </div>
-              ))}
+          {/* My Project Teams */}
+          <section className="bg-light-surface border border-light-outline-variant rounded-md p-6 flex flex-col gap-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-light-on-surface flex items-center gap-2">
+                <Users className="w-5 h-5 text-light-primary" />
+                My Project Teams ({teams.length})
+              </h2>
+              <Link to="/teams" className="font-label text-label-lg text-light-primary hover:underline">
+                Explore teams →
+              </Link>
             </div>
-          )}
-        </div>
 
-        {/* Saved Opportunities (E1 Demo) */}
-        <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs">
-          <div className="flex items-center justify-between mb-4 pb-2 border-b border-gray-100">
-            <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <Bookmark className="w-4 h-4 text-amber-500" />
-              Saved Opportunities ({saved_opportunities.length})
-            </h2>
-            <span className="text-[11px] text-gray-400">Live Computed Status</span>
-          </div>
-
-          {saved_opportunities.length === 0 ? (
-            <EmptyState
-              icon={Bookmark}
-              title="No saved opportunities"
-              description="Bookmark opportunities to track deadlines and review details anytime."
-            />
-          ) : (
-            <div className="space-y-3">
-              {saved_opportunities.map((opp) => (
-                <div key={opp.id} className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/50 flex flex-col justify-between text-xs">
-                  <div className="flex items-start justify-between gap-2 mb-1">
-                    <Link to={`/opportunities/${opp.id}`} className="font-bold text-gray-900 hover:text-indigo-600">
-                      {opp.title}
-                    </Link>
-                    <StatusBadge status={opp.computed_status} />
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-gray-500 mt-2">
-                    <span>{opp.organizer_name}</span>
-                    <Link to={`/opportunities/${opp.id}`} className="text-indigo-600 font-semibold hover:underline">
-                      View Details →
-                    </Link>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* 2-COLUMN GRID: My Teams & My Tasks */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Active Teams */}
-        <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs">
-          <div className="flex items-center justify-between mb-4 pb-2 border-b border-gray-100">
-            <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <Users className="w-4 h-4 text-indigo-600" />
-              My Project Teams ({teams.length})
-            </h2>
-            <Link to="/teams" className="text-xs text-indigo-600 font-semibold hover:underline">
-              All Teams →
-            </Link>
-          </div>
-
-          {teams.length === 0 ? (
-            <EmptyState
-              icon={Users}
-              title="No active teams"
-              description="Join an existing team or create your own project team."
-              actionLabel="Explore Teams"
-              onAction={() => window.location.href = '/teams'}
-            />
-          ) : (
-            <div className="space-y-3">
-              {teams.map((t) => (
-                <div key={t.id} className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/50 flex flex-col justify-between text-xs">
-                  <div className="flex items-start justify-between gap-2 mb-1">
-                    <Link to={`/teams/${t.id}`} className="font-bold text-gray-900 hover:text-indigo-600">
-                      {t.name}
-                    </Link>
-                    <span className="text-[11px] font-semibold text-gray-500">
-                      {t.members?.length} / {t.max_size} members
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-gray-500 mt-2">
-                    <span className="text-amber-700 font-medium">
-                      {t.missing_skills?.length || 0} missing skill(s)
-                    </span>
-                    <Link to={`/teams/${t.id}`} className="text-indigo-600 font-semibold hover:underline">
-                      Open Board →
-                    </Link>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* My Tasks */}
-        <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs">
-          <div className="flex items-center justify-between mb-4 pb-2 border-b border-gray-100">
-            <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <CheckSquare className="w-4 h-4 text-indigo-600" />
-              Tasks Assigned to Me ({my_tasks.length})
-            </h2>
-          </div>
-
-          {my_tasks.length === 0 ? (
-            <EmptyState
-              icon={CheckSquare}
-              title="No pending tasks assigned"
-              description="When tasks are assigned to you in project teams, they will appear here sorted by deadline."
-            />
-          ) : (
-            <div className="space-y-3">
-              {my_tasks.map((task) => (
-                <div key={task.id} className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/50 flex items-center justify-between text-xs">
-                  <div>
-                    <h4 className="font-bold text-gray-900 mb-0.5">{task.title}</h4>
-                    <span className="text-[11px] text-gray-500">
-                      Due: {new Date(task.deadline).toLocaleDateString()}
-                    </span>
-                  </div>
-                  <StatusBadge status={task.status} />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* MY EVENT TICKETS */}
-      {myTickets.length > 0 && (
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-xs overflow-hidden">
-          <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
-            <h2 className="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center gap-2">
-              <Ticket className="w-4 h-4 text-indigo-500" />
-              My Event Tickets ({myTickets.length})
-            </h2>
-          </div>
-          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {myTickets.map((ticket) => (
-              <div
-                key={ticket.id}
-                className="rounded-xl border border-indigo-100 bg-gradient-to-br from-indigo-50 to-white p-4 space-y-2"
-              >
-                <div className="flex items-start justify-between gap-2">
+            {teams.length === 0 ? (
+              <EmptyState
+                icon={Users}
+                title="No active teams"
+                description="Join an existing team or create your own project team to collaborate."
+                actionLabel="Explore teams"
+                onAction={() => navigate('/teams')}
+              />
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {teams.map((t) => (
                   <Link
-                    to={`/opportunities/${ticket.opportunity_id}`}
-                    className="font-bold text-sm text-gray-900 hover:text-indigo-600 leading-snug"
+                    key={t.id}
+                    to={`/teams/${t.id}`}
+                    className="bg-light-surface-container-low border border-light-outline-variant hover:border-light-primary rounded p-4 flex flex-col justify-between gap-3 transition-colors"
                   >
-                    {ticket.opportunity_title}
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-title text-title-md text-light-on-surface">{t.name}</span>
+                      <span className="font-mono text-mono-sm bg-light-surface border border-light-outline-variant px-2 py-0.5 rounded-sm tabular-nums shrink-0">
+                        {t.members?.length || 0}/{t.max_size}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between font-label text-label-md">
+                      <span
+                        className={
+                          t.missing_skills?.length > 0
+                            ? 'text-warning'
+                            : 'text-on-success-container'
+                        }
+                      >
+                        {t.missing_skills?.length || 0} missing skill(s)
+                      </span>
+                      <span className="text-light-primary">Open workspace →</span>
+                    </div>
                   </Link>
-                  <span className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                    ticket.status === 'confirmed' ? 'bg-emerald-100 text-emerald-700' :
-                    ticket.status === 'cancelled' ? 'bg-rose-100 text-rose-700' :
-                    'bg-amber-100 text-amber-700'
-                  }`}>
-                    <CheckCircle2 className="w-3 h-3" />
-                    {ticket.status}
-                  </span>
-                </div>
-                {ticket.event_venue && (
-                  <div className="flex items-center gap-1 text-[11px] text-gray-500">
-                    <MapPin className="w-3 h-3" />
-                    {ticket.event_venue}
-                  </div>
-                )}
-                {ticket.event_start_at && (
-                  <div className="flex items-center gap-1 text-[11px] text-gray-500">
-                    <Calendar className="w-3 h-3" />
-                    {new Date(ticket.event_start_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
-                  </div>
-                )}
-                <div className="flex items-center justify-between mt-1 pt-2 border-t border-indigo-100">
-                  <div className="flex items-center gap-1 text-[11px] text-indigo-600">
-                    {ticket.payment_status === 'paid' && <IndianRupee className="w-3 h-3" />}
-                    <span className="capitalize">{ticket.payment_status?.replace('_', ' ')}</span>
-                  </div>
-                  <span className="font-mono text-[10px] text-gray-400 bg-gray-100 px-2 py-0.5 rounded-md">
-                    {ticket.ticket_code?.slice(0, 14)}…
-                  </span>
-                </div>
+                ))}
               </div>
-            ))}
-          </div>
+            )}
+          </section>
+
+          {/* My Event Tickets */}
+          {myTickets.length > 0 && (
+            <section className="bg-light-surface border border-light-outline-variant rounded-md p-6 flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-headline text-headline-md text-light-on-surface flex items-center gap-2">
+                  <Ticket className="w-5 h-5 text-light-primary" />
+                  My Event Tickets ({myTickets.length})
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {myTickets.map((ticket) => (
+                  <div
+                    key={ticket.id}
+                    className="rounded border border-light-outline-variant bg-light-surface-container-low p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <Link
+                          to={`/opportunities/${ticket.opportunity_id}`}
+                          className="font-title text-title-md text-light-on-surface hover:text-light-primary leading-snug"
+                        >
+                          {ticket.opportunity_title}
+                        </Link>
+                        <span
+                          className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-sm font-label text-label-md capitalize ${
+                            ticket.status === 'confirmed'
+                              ? 'bg-success-container text-on-success-container'
+                              : ticket.status === 'cancelled'
+                              ? 'bg-light-error-container text-light-on-error-container'
+                              : 'bg-warning-container text-on-warning-container'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          {ticket.status}
+                        </span>
+                      </div>
+
+                      {ticket.event_venue && (
+                        <div className="flex items-center gap-1.5 font-label text-label-md text-light-on-surface-variant">
+                          <MapPin className="w-3.5 h-3.5 shrink-0" />
+                          <span>{ticket.event_venue}</span>
+                        </div>
+                      )}
+                      {ticket.event_start_at && (
+                        <div className="flex items-center gap-1.5 font-label text-label-md text-light-on-surface-variant">
+                          <Calendar className="w-3.5 h-3.5 shrink-0" />
+                          <span>{new Date(ticket.event_start_at).toLocaleDateString()}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-2.5 border-t border-light-outline-variant flex items-center justify-between gap-2">
+                      <span className="font-label text-label-md text-light-on-surface-variant capitalize">
+                        {ticket.payment_status?.replace('_', ' ')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyTicket(ticket.ticket_code)}
+                        className="inline-flex items-center gap-1.5 font-mono text-mono-sm bg-light-surface border border-light-outline-variant px-2 py-0.5 rounded-sm text-light-on-surface hover:border-light-primary"
+                        title="Copy ticket code"
+                      >
+                        <span>{ticket.ticket_code}</span>
+                        {copiedTicket === ticket.ticket_code ? (
+                          <CheckCircle2 className="w-3 h-3 text-success" />
+                        ) : (
+                          <Copy className="w-3 h-3 text-light-on-surface-variant" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
-      )}
+
+        {/* Right 4 Columns */}
+        <div className="lg:col-span-4 flex flex-col gap-6 cf-enter" style={{ animationDelay: '80ms' }}>
+          {/* Critical Deadlines */}
+          <section className="bg-light-surface border border-light-outline-variant rounded-md p-5 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-title text-title-lg text-light-on-surface flex items-center gap-2">
+                <Clock className="w-4 h-4 text-warning" />
+                Upcoming Deadlines
+              </h2>
+              <span className="font-mono text-mono-sm text-light-on-surface-variant">14d</span>
+            </div>
+
+            {upcoming_deadlines.length === 0 ? (
+              <p className="font-body text-body-md text-light-on-surface-variant py-3 text-center">
+                No upcoming deadlines in the next 14 days.
+              </p>
+            ) : (
+              <div className="flex flex-col divide-y divide-light-outline-variant">
+                {upcoming_deadlines.map((item, idx) => (
+                  <div key={idx} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-label text-label-lg text-light-on-surface truncate">
+                        {item.title}
+                      </p>
+                      <p className="font-label text-label-md text-light-on-surface-variant capitalize">
+                        {item.type} · {item.category}
+                      </p>
+                    </div>
+                    <span className="font-mono text-mono-sm bg-warning-container text-on-warning-container px-2 py-0.5 rounded-sm tabular-nums shrink-0">
+                      {new Date(item.deadline).toLocaleDateString('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Saved Opportunities */}
+          <section className="bg-light-surface border border-light-outline-variant rounded-md p-5 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-title text-title-lg text-light-on-surface flex items-center gap-2">
+                <Bookmark className="w-4 h-4 text-light-primary" />
+                Saved ({saved_opportunities.length})
+              </h2>
+              <span className="font-label text-label-md text-light-on-surface-variant">
+                Live status
+              </span>
+            </div>
+
+            {saved_opportunities.length === 0 ? (
+              <p className="font-body text-body-md text-light-on-surface-variant py-3 text-center">
+                Bookmark opportunities to track deadlines here.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {saved_opportunities.map((opp) => (
+                  <Link
+                    key={opp.id}
+                    to={`/opportunities/${opp.id}`}
+                    className="border border-light-outline-variant hover:border-light-primary rounded p-3.5 flex flex-col gap-1.5 transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-label text-label-md text-light-on-surface-variant truncate">
+                        {opp.organizer_name}
+                      </span>
+                      <StatusBadge status={opp.computed_status} />
+                    </div>
+                    <p className="font-title text-title-md text-light-on-surface line-clamp-1">
+                      {opp.title}
+                    </p>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Assigned Tasks */}
+          <section className="bg-light-surface border border-light-outline-variant rounded-md p-5 flex flex-col gap-3">
+            <h2 className="font-title text-title-lg text-light-on-surface flex items-center gap-2">
+              <CheckSquare className="w-4 h-4 text-light-primary" />
+              Assigned Tasks ({my_tasks.length})
+            </h2>
+
+            {my_tasks.length === 0 ? (
+              <p className="font-body text-body-md text-light-on-surface-variant py-3 text-center">
+                No pending tasks assigned to you yet.
+              </p>
+            ) : (
+              <div className="flex flex-col divide-y divide-light-outline-variant">
+                {my_tasks.map((task) => (
+                  <div key={task.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-label text-label-lg text-light-on-surface truncate">
+                        {task.title}
+                      </p>
+                      <p className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
+                        Due {new Date(task.deadline).toLocaleDateString()}
+                      </p>
+                    </div>
+                    <StatusBadge status={task.status} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
     </div>
   );
 };

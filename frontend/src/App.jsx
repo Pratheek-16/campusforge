@@ -1,7 +1,8 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { Navbar } from './components/Navbar';
+import { ToastProvider } from './context/ToastContext';
+import { AppShell } from './components/Navbar';
 import { OpportunitiesDirectory } from './pages/OpportunitiesDirectory';
 import { OpportunityDetail } from './pages/OpportunityDetail';
 import { Profile } from './pages/Profile';
@@ -16,7 +17,13 @@ import { Register } from './pages/Register';
 
 function ProtectedRoute({ children, allowedRoles }) {
   const { user, loading, role } = useAuth();
-  if (loading) return null;
+  if (loading) {
+    return (
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center font-body text-body-md text-light-on-surface-variant">
+        Loading workspace...
+      </div>
+    );
+  }
   if (!user) return <Navigate to="/login" replace />;
   if (allowedRoles && !allowedRoles.includes(role)) {
     return <Navigate to="/" replace />;
@@ -25,96 +32,98 @@ function ProtectedRoute({ children, allowedRoles }) {
 }
 
 export function AppContent() {
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
-      <Navbar />
-      <main className="flex-1">
-        <Routes>
-          <Route path="/" element={<Navigate to="/opportunities" replace />} />
-          <Route path="/opportunities" element={<OpportunitiesDirectory />} />
-          <Route path="/opportunities/:id" element={<OpportunityDetail />} />
-          
-          <Route
-            path="/profile"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <Profile />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/dashboard"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <PersonalDashboard />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/teams"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <TeamsDirectory />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/teams/:id"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <TeamDetail />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/recommendations"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <Recommendations />
-              </ProtectedRoute>
-            }
-          />
+  const location = useLocation();
+  const isAuthPage = location.pathname === '/login' || location.pathname === '/register';
 
-          <Route
-            path="/organizer"
-            element={
-              <ProtectedRoute allowedRoles={['organizer']}>
-                <OrganizerDashboard />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/staff"
-            element={
-              <ProtectedRoute allowedRoles={['ambassador', 'coordinator']}>
-                <AmbassadorCoordinator />
-              </ProtectedRoute>
-            }
-          />
+  const routes = (
+    <Routes>
+      <Route path="/" element={<Navigate to="/opportunities" replace />} />
+      <Route path="/opportunities" element={<OpportunitiesDirectory />} />
+      <Route path="/opportunities/:id" element={<OpportunityDetail />} />
 
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
-          <Route path="*" element={<Navigate to="/opportunities" replace />} />
-        </Routes>
-      </main>
+      <Route
+        path="/profile"
+        element={
+          <ProtectedRoute allowedRoles={['student']}>
+            <Profile />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/dashboard"
+        element={
+          <ProtectedRoute allowedRoles={['student']}>
+            <PersonalDashboard />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/teams"
+        element={
+          <ProtectedRoute allowedRoles={['student']}>
+            <TeamsDirectory />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/teams/:id"
+        element={
+          <ProtectedRoute allowedRoles={['student']}>
+            <TeamDetail />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/recommendations"
+        element={
+          <ProtectedRoute allowedRoles={['student']}>
+            <Recommendations />
+          </ProtectedRoute>
+        }
+      />
 
-      {/* Footer */}
-      <footer className="bg-white border-t border-slate-200 py-6 text-center text-xs text-slate-500">
-        <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>CampusForge</span>
-          <span className="text-[11px] text-slate-400">Deterministic Rule-based Matching & Real-time Edge Enforcement</span>
-        </div>
-      </footer>
-    </div>
+      <Route
+        path="/organizer"
+        element={
+          <ProtectedRoute allowedRoles={['organizer']}>
+            <OrganizerDashboard />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/staff"
+        element={
+          <ProtectedRoute allowedRoles={['ambassador', 'coordinator']}>
+            <AmbassadorCoordinator />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route path="/login" element={<Login />} />
+      <Route path="/register" element={<Register />} />
+      <Route path="*" element={<Navigate to="/opportunities" replace />} />
+    </Routes>
   );
+
+  if (isAuthPage) {
+    return (
+      <div className="min-h-screen bg-light-background text-light-on-background font-body">
+        {routes}
+      </div>
+    );
+  }
+
+  return <AppShell>{routes}</AppShell>;
 }
 
 export default function App() {
   return (
-    <AuthProvider>
-      <Router>
-        <AppContent />
-      </Router>
-    </AuthProvider>
+    <ToastProvider>
+      <AuthProvider>
+        <Router>
+          <AppContent />
+        </Router>
+      </AuthProvider>
+    </ToastProvider>
   );
 }

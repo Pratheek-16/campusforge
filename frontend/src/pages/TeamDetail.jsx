@@ -2,32 +2,39 @@ import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { StatusBadge } from '../components/StatusBadge';
-import { EmptyState } from '../components/EmptyState';
+import { useToast } from '../context/ToastContext';
 import {
   Users,
   CheckCircle2,
   AlertCircle,
-  Search,
   UserPlus,
   Plus,
-  Clock,
   User,
   Trash2,
   AlertTriangle,
   ArrowLeft,
   Calendar,
   Send,
-  Sparkles
+  Sparkles,
+  X,
 } from 'lucide-react';
+
+function getInitials(name) {
+  if (!name) return 'TM';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
 
 export const TeamDetail = () => {
   const { id } = useParams();
   const { user, role } = useAuth();
+  const { showToast } = useToast();
 
   const [team, setTeam] = useState(null);
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [joinSent, setJoinSent] = useState(false);
 
   // Missing Skill Candidate Search State
   const [selectedMissingSkill, setSelectedMissingSkill] = useState(null);
@@ -42,7 +49,7 @@ export const TeamDetail = () => {
     description: '',
     owner_id: '',
     deadline: '',
-    status: 'todo'
+    status: 'todo',
   });
   const [taskSubmitting, setTaskSubmitting] = useState(false);
   const [taskError, setTaskError] = useState('');
@@ -53,11 +60,12 @@ export const TeamDetail = () => {
       const teamData = await api.getTeam(id);
       setTeam(teamData);
 
-      // If current user is a team member, load tasks
       const isMember = teamData.members?.some((m) => m.user_id === user?.id);
       if (isMember) {
         const taskData = await api.getTeamTasks(id);
-        setTasks(taskData);
+        setTasks(Array.isArray(taskData) ? taskData : []);
+      } else {
+        setTasks([]);
       }
     } catch (err) {
       console.error('Failed to load team:', err);
@@ -76,9 +84,9 @@ export const TeamDetail = () => {
     setCandidatesLoading(true);
     try {
       const data = await api.getTeamCandidates(id, skill);
-      setCandidates(data);
+      setCandidates(Array.isArray(data) ? data : []);
     } catch (err) {
-      alert(`Candidate search failed: ${err.message}`);
+      showToast(`Candidate search failed: ${err.message}`, 'error');
     } finally {
       setCandidatesLoading(false);
     }
@@ -87,22 +95,36 @@ export const TeamDetail = () => {
   const handleInviteCandidate = async (candidateId) => {
     try {
       await api.sendInvite(id, candidateId);
-      alert('Invitation sent successfully! The student will see it on their personal dashboard.');
+      showToast('Invitation sent — student will see it on their dashboard');
     } catch (err) {
-      alert(`Invitation failed: ${err.message}`);
+      showToast(`Invitation failed: ${err.message}`, 'error');
+    }
+  };
+
+  const handleRequestJoin = async () => {
+    try {
+      await api.sendJoinRequest(id);
+      setJoinSent(true);
+      showToast(`Join request sent to ${team.name}`);
+    } catch (err) {
+      showToast(err.message || 'Could not send join request', 'error');
     }
   };
 
   const handleRemoveMember = async (memberId) => {
-    if (!window.confirm('Are you sure you want to remove this member? Any open tasks assigned to them will become Unassigned.')) {
+    if (
+      !window.confirm(
+        'Remove this member? Any open tasks assigned to them will become Unassigned.'
+      )
+    ) {
       return;
     }
     try {
       const res = await api.removeTeamMember(id, memberId);
-      alert(res.message);
+      showToast(res.message || 'Member removed');
       loadTeamData();
     } catch (err) {
-      alert(`Removal failed: ${err.message}`);
+      showToast(`Removal failed: ${err.message}`, 'error');
     }
   };
 
@@ -121,14 +143,15 @@ export const TeamDetail = () => {
       await api.createTask(id, {
         title: taskForm.title,
         description: taskForm.description,
-        owner_id: parseInt(taskForm.owner_id),
+        owner_id: parseInt(taskForm.owner_id, 10),
         deadline: taskForm.deadline,
-        status: taskForm.status
+        status: taskForm.status,
       });
       setShowTaskModal(false);
       setTaskForm({ title: '', description: '', owner_id: '', deadline: '', status: 'todo' });
       const taskData = await api.getTeamTasks(id);
-      setTasks(taskData);
+      setTasks(Array.isArray(taskData) ? taskData : []);
+      showToast('Task added to sprint board');
     } catch (err) {
       setTaskError(err.message);
     } finally {
@@ -139,400 +162,531 @@ export const TeamDetail = () => {
   const handleUpdateTaskStatus = async (taskId, newStatus) => {
     try {
       await api.updateTask(taskId, { status: newStatus });
-      setTasks(tasks.map((t) => (t.id === taskId ? { ...t, status: newStatus } : t)));
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: newStatus } : t)));
+      showToast('Task status updated');
     } catch (err) {
-      alert(`Failed to update task: ${err.message}`);
+      showToast(`Failed to update task: ${err.message}`, 'error');
     }
   };
 
   const handleAssignTask = async (taskId, newOwnerId) => {
     try {
-      const updated = await api.updateTask(taskId, { owner_id: parseInt(newOwnerId) });
-      setTasks(tasks.map((t) => (t.id === taskId ? updated : t)));
+      const updated = await api.updateTask(taskId, { owner_id: parseInt(newOwnerId, 10) });
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+      showToast('Task reassigned');
     } catch (err) {
-      alert(`Failed to assign task: ${err.message}`);
+      showToast(`Failed to assign task: ${err.message}`, 'error');
     }
   };
 
   if (loading) {
-    return <div className="max-w-6xl mx-auto py-12 text-center text-gray-500">Loading project team...</div>;
+    return (
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col gap-6">
+        <div className="h-32 bg-light-surface border border-light-outline-variant rounded-md cf-skeleton" />
+        <div className="h-64 bg-light-surface border border-light-outline-variant rounded-md cf-skeleton" />
+      </div>
+    );
   }
 
   if (!team) {
     return (
-      <div className="max-w-md mx-auto py-16 text-center">
-        <h2 className="text-xl font-bold text-gray-900 mb-2">Team Not Found</h2>
-        <Link to="/teams" className="text-indigo-600 font-semibold text-xs">← Back to Teams</Link>
+      <div className="max-w-md mx-auto py-16 text-center space-y-3">
+        <h2 className="font-headline text-headline-md text-light-on-surface">Team not found</h2>
+        <Link to="/teams" className="font-label text-label-lg text-light-primary hover:underline">
+          ← Back to teams
+        </Link>
       </div>
     );
   }
 
   const isOwner = team.owner_id === user?.id;
   const isMember = team.members?.some((m) => m.user_id === user?.id);
+  const isFull = (team.members?.length || 0) >= team.max_size;
 
-  // Task groupings
+  const totalReq = (team.covered_skills?.length || 0) + (team.missing_skills?.length || 0);
+  const coveragePct =
+    totalReq > 0 ? Math.round(((team.covered_skills?.length || 0) / totalReq) * 100) : 100;
+
+  const doneCount = tasks.filter((t) => t.status === 'done').length;
+  const sprintPct = tasks.length > 0 ? Math.round((doneCount / tasks.length) * 100) : 0;
+
   const tasksByStatus = {
     todo: tasks.filter((t) => t.status === 'todo'),
     in_progress: tasks.filter((t) => t.status === 'in_progress'),
     blocked: tasks.filter((t) => t.status === 'blocked'),
-    done: tasks.filter((t) => t.status === 'done')
+    done: tasks.filter((t) => t.status === 'done'),
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      {/* Back button */}
-      <Link to="/teams" className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-500 hover:text-indigo-600 transition-colors mb-4">
-        <ArrowLeft className="w-4 h-4" />
-        Back to Teams Directory
-      </Link>
-
-      {/* Team Header Card */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-6 sm:p-8 shadow-xs mb-8">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-3">
-          <div>
-            <span className="text-xs font-bold text-indigo-600 uppercase tracking-wider block mb-1">
-              Project Team Workspace
-            </span>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
+    <div className="flex flex-col">
+      {/* Contextual Sub-Header */}
+      <div className="bg-light-surface border-b border-light-outline-variant px-4 sm:px-6 lg:px-8 py-3">
+        <div className="max-w-[1200px] mx-auto flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link
+              to="/teams"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-light-outline-variant bg-light-surface text-light-on-surface hover:bg-light-surface-container-low font-label text-label-lg transition-colors shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Teams</span>
+            </Link>
+            <span className="text-light-outline-variant hidden sm:inline">/</span>
+            <span className="font-label text-label-lg text-light-on-surface-variant truncate hidden sm:inline">
               {team.name}
-            </h1>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="px-3 py-1 bg-gray-100 text-gray-800 rounded-full text-xs font-semibold">
-              {team.members?.length || 0} / {team.max_size} Members
             </span>
-            {isOwner && (
-              <span className="px-3 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full text-xs font-bold">
-                👑 Team Leader
-              </span>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {isMember ? (
+              <button
+                type="button"
+                onClick={() => setShowTaskModal(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-lg transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add task</span>
+              </button>
+            ) : (
+              role === 'student' &&
+              !isFull && (
+                <button
+                  type="button"
+                  disabled={joinSent}
+                  onClick={handleRequestJoin}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-lg transition-colors disabled:opacity-60"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>{joinSent ? 'Request sent' : 'Request to join'}</span>
+                </button>
+              )
             )}
           </div>
         </div>
-
-        <p className="text-xs sm:text-sm text-gray-600 max-w-3xl leading-relaxed">
-          {team.description || 'No project description provided.'}
-        </p>
-
-        {team.opportunity_title && (
-          <div className="mt-3 text-xs text-indigo-700 flex items-center gap-1.5 bg-indigo-50/60 p-2.5 rounded-xl border border-indigo-100 w-fit">
-            <Sparkles className="w-4 h-4 text-indigo-600" />
-            <span>Formed for: <strong>{team.opportunity_title}</strong></span>
-          </div>
-        )}
       </div>
 
-      {/* SKILL COVERAGE & BOTTLENECK PANEL (PRD §4.8) */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs mb-8">
-        <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
-          <div>
-            <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-indigo-600" />
-              Required Skill Coverage & Missing Skill Detection
-            </h2>
-            <p className="text-xs text-gray-500 mt-0.5">
-              Computed in real time by comparing requirements against actual member skill profiles.
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Covered Skills */}
-          <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200">
-            <span className="text-xs font-bold text-emerald-900 block mb-2 flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              Covered by Current Members ({team.covered_skills?.length || 0})
-            </span>
-            <div className="flex flex-wrap gap-2">
-              {team.covered_skills && team.covered_skills.length > 0 ? (
-                team.covered_skills.map((s, i) => (
-                  <span key={i} className="px-2.5 py-1 bg-white text-emerald-800 rounded-lg text-xs font-bold border border-emerald-200 shadow-2xs">
-                    ✓ {s}
-                  </span>
-                ))
-              ) : (
-                <span className="text-xs text-gray-500 italic">No required skills covered yet</span>
+      <div className="max-w-[1200px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col gap-6">
+        {/* Team Overview Banner */}
+        <section className="bg-light-surface border border-light-outline-variant rounded-md p-6 flex flex-col md:flex-row md:items-center justify-between gap-6 cf-enter">
+          <div className="flex flex-col gap-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              {team.opportunity_title && (
+                <span className="font-label text-label-md bg-light-primary-container text-light-on-primary-container px-2 py-0.5 rounded-sm">
+                  {team.opportunity_title}
+                </span>
               )}
-            </div>
-          </div>
-
-          {/* Missing Skills (E5 Bottlenecks) */}
-          <div className="p-4 rounded-xl bg-amber-50/60 border border-amber-200">
-            <span className="text-xs font-bold text-amber-900 block mb-2 flex items-center gap-1.5">
-              <AlertCircle className="w-4 h-4 text-amber-600" />
-              Missing Skills Bottleneck ({team.missing_skills?.length || 0})
-            </span>
-            <div className="flex flex-wrap gap-2">
-              {team.missing_skills && team.missing_skills.length > 0 ? (
-                team.missing_skills.map((s, i) => (
-                  <div key={i} className="flex items-center gap-1 bg-white px-2.5 py-1 rounded-lg border border-amber-300 shadow-2xs text-xs font-bold text-amber-900">
-                    <span>{s}</span>
-                    <button
-                      onClick={() => handleFindCandidates(s)}
-                      className="ml-1 text-[11px] text-indigo-600 hover:text-indigo-800 underline font-semibold cursor-pointer"
-                      title="Find verified candidates with this skill"
-                    >
-                      Find Candidates →
-                    </button>
-                  </div>
-                ))
-              ) : (
-                <span className="text-xs text-emerald-700 font-semibold">
-                  🎉 Full skill coverage! Your team has every required competency.
+              <span className="font-mono text-mono-sm bg-success-container text-on-success-container px-2 py-0.5 rounded-sm tabular-nums">
+                {team.members?.length || 0} / {team.max_size} members
+              </span>
+              {isOwner && (
+                <span className="font-label text-label-md bg-light-surface-container text-light-on-surface px-2 py-0.5 rounded-sm">
+                  Team leader
                 </span>
               )}
             </div>
+            <h1 className="font-headline text-headline-lg text-light-on-surface">{team.name}</h1>
+            <p className="font-body text-body-md text-light-on-surface-variant max-w-2xl">
+              {team.description || 'No project description provided.'}
+            </p>
           </div>
-        </div>
-      </div>
 
-      {/* TEAM MEMBERS GRID */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs mb-8">
-        <h2 className="text-base font-bold text-gray-900 mb-4 pb-3 border-b border-gray-100 flex items-center gap-2">
-          <Users className="w-4 h-4 text-indigo-600" />
-          Active Team Members ({team.members?.length || 0})
-        </h2>
+          <div className="flex flex-col items-start md:items-end gap-1.5 shrink-0">
+            <span className="font-label text-label-md text-light-on-surface-variant">
+              {isMember && tasks.length > 0 ? 'Sprint progress' : 'Skill coverage'}
+            </span>
+            <span className="font-title text-title-lg text-light-on-surface tabular-nums">
+              {isMember && tasks.length > 0
+                ? `${sprintPct}% complete (${doneCount}/${tasks.length} tasks)`
+                : `${coveragePct}% skills covered`}
+            </span>
+            <div className="w-48 h-2 bg-light-surface-container rounded-full overflow-hidden">
+              <div
+                className="h-full bg-light-primary rounded-full transition-all duration-card-hover"
+                style={{ width: `${isMember && tasks.length > 0 ? sprintPct : coveragePct}%` }}
+              />
+            </div>
+          </div>
+        </section>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {team.members?.map((m) => (
-            <div key={m.user_id} className="p-4 rounded-xl border border-gray-200 bg-gray-50/50 flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-bold text-xs text-gray-900">{m.name}</span>
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-gray-200 text-gray-700">
-                    {m.role}
-                  </span>
-                </div>
-                <span className="text-[11px] text-gray-500 block mb-2">{m.email}</span>
+        {/* Skill Coverage & Missing Skill Detection + Members */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Skill Coverage Panel (7 cols) */}
+          <section
+            className="lg:col-span-7 bg-light-surface border border-light-outline-variant rounded-md p-6 flex flex-col gap-4 cf-enter"
+            style={{ animationDelay: '40ms' }}
+          >
+            <div>
+              <h2 className="font-headline text-headline-md text-light-on-surface flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-light-primary" />
+                Skill coverage &amp; bottlenecks
+              </h2>
+              <p className="font-body text-body-md text-light-on-surface-variant mt-0.5">
+                Computed in real time against active member skill profiles.
+              </p>
+            </div>
 
-                <div className="flex flex-wrap gap-1 mt-2">
-                  {m.skills?.map((sk, idx) => (
-                    <span key={idx} className="px-2 py-0.5 rounded text-[10px] bg-white border border-gray-200 text-gray-700">
-                      {sk}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* Covered */}
+              <div className="p-4 rounded bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-2.5">
+                <span className="font-label text-label-lg text-on-success-container inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-success" />
+                  Covered ({team.covered_skills?.length || 0})
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {team.covered_skills && team.covered_skills.length > 0 ? (
+                    team.covered_skills.map((s, i) => (
+                      <span
+                        key={i}
+                        className="px-2.5 py-0.5 bg-success-container text-on-success-container rounded-sm font-label text-label-md"
+                      >
+                        {s}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="font-label text-label-md text-light-on-surface-variant italic">
+                      No required skills covered yet
                     </span>
-                  ))}
+                  )}
                 </div>
               </div>
 
-              {/* Remove member button (tests E7 task unassignment) */}
-              {isOwner && m.role !== 'leader' && (
-                <div className="mt-4 pt-2 border-t border-gray-200 flex justify-end">
-                  <button
-                    onClick={() => handleRemoveMember(m.user_id)}
-                    className="text-[11px] text-rose-600 hover:text-rose-800 font-semibold flex items-center gap-1 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Remove (Reassigns Open Tasks)
-                  </button>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* PROJECT EXECUTION & TASK BOARD (PRD §4.9) */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-gray-100">
-          <div>
-            <h2 className="text-base font-bold text-gray-900">Project Task Board</h2>
-            <p className="text-xs text-gray-500 mt-0.5">
-              Clear task ownership & status tracking. Unassigned tasks are highlighted when members leave.
-            </p>
-          </div>
-          {isMember && (
-            <button
-              onClick={() => setShowTaskModal(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add Task
-            </button>
-          )}
-        </div>
-
-        {!isMember ? (
-          <div className="text-center py-8 text-xs text-gray-400">
-            Only active team members can view and update task execution boards.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            {['todo', 'in_progress', 'blocked', 'done'].map((col) => {
-              const colTasks = tasksByStatus[col] || [];
-              const colTitles = {
-                todo: 'To Do',
-                in_progress: 'In Progress',
-                blocked: 'Blocked',
-                done: 'Completed'
-              };
-
-              return (
-                <div key={col} className="bg-gray-50/70 p-3.5 rounded-xl border border-gray-200 flex flex-col">
-                  <div className="flex items-center justify-between mb-3 px-1">
-                    <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">
-                      {colTitles[col]}
+              {/* Missing */}
+              <div className="p-4 rounded bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-2.5">
+                <span className="font-label text-label-lg text-warning inline-flex items-center gap-1.5">
+                  <AlertCircle className="w-4 h-4 text-warning" />
+                  Missing ({team.missing_skills?.length || 0})
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {team.missing_skills && team.missing_skills.length > 0 ? (
+                    team.missing_skills.map((s, i) => (
+                      <div
+                        key={i}
+                        className="inline-flex items-center gap-2 bg-light-surface px-2.5 py-1 rounded-sm border border-light-outline-variant font-label text-label-md text-light-on-surface"
+                      >
+                        <span>{s}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleFindCandidates(s)}
+                          className="text-light-primary hover:underline font-medium"
+                        >
+                          Find candidates →
+                        </button>
+                      </div>
+                    ))
+                  ) : (
+                    <span className="font-label text-label-md text-on-success-container">
+                      Full skill coverage across all required competencies.
                     </span>
-                    <span className="text-xs font-bold text-gray-400">{colTasks.length}</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Team Members Panel (5 cols) */}
+          <section
+            className="lg:col-span-5 bg-light-surface border border-light-outline-variant rounded-md p-6 flex flex-col gap-4 cf-enter"
+            style={{ animationDelay: '80ms' }}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-light-on-surface flex items-center gap-2">
+                <Users className="w-5 h-5 text-light-primary" />
+                Team members
+              </h2>
+              <span className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
+                {team.members?.length || 0} active
+              </span>
+            </div>
+
+            <div className="flex flex-col divide-y divide-light-outline-variant">
+              {team.members?.map((m) => (
+                <div key={m.user_id} className="py-3 first:pt-0 last:pb-0 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-light-primary-container text-light-on-primary-container flex items-center justify-center font-label text-label-md shrink-0">
+                        {getInitials(m.name)}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-title text-title-md text-light-on-surface truncate">
+                          {m.name} {m.user_id === user?.id ? '(You)' : ''}
+                        </p>
+                        <p className="font-label text-label-md text-light-on-surface-variant truncate">
+                          {m.email}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-label text-label-md bg-light-surface-container text-light-on-surface-variant px-2 py-0.5 rounded-sm capitalize">
+                        {m.role}
+                      </span>
+                      {isOwner && m.role !== 'leader' && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMember(m.user_id)}
+                          title="Remove member (reassigns open tasks)"
+                          className="p-1.5 rounded text-light-on-surface-variant hover:text-light-error hover:bg-light-error-container transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="space-y-3 flex-1">
-                    {colTasks.length === 0 ? (
-                      <div className="text-[11px] text-gray-400 text-center py-6 border border-dashed border-gray-200 rounded-lg">
-                        No tasks
-                      </div>
-                    ) : (
-                      colTasks.map((t) => (
-                        <div
-                          key={t.id}
-                          className={`bg-white p-3 rounded-xl border shadow-2xs space-y-2 ${
-                            t.is_unassigned
-                              ? 'border-amber-300 ring-2 ring-amber-100 bg-amber-50/30'
-                              : 'border-gray-200'
-                          }`}
+                  {m.skills && m.skills.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pl-12">
+                      {m.skills.map((sk, idx) => (
+                        <span
+                          key={idx}
+                          className="px-2 py-0.5 rounded-sm font-label text-label-md bg-light-surface-container-low border border-light-outline-variant text-light-on-surface-variant"
                         >
-                          {/* Title */}
-                          <div className="text-xs font-bold text-gray-900 leading-snug">
-                            {t.title}
-                          </div>
+                          {sk}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
 
-                          {t.description && (
-                            <p className="text-[11px] text-gray-500 line-clamp-2">
-                              {t.description}
-                            </p>
-                          )}
+        {/* Project Task Board */}
+        <section
+          className="bg-light-surface border border-light-outline-variant rounded-md p-6 flex flex-col gap-5 cf-enter"
+          style={{ animationDelay: '100ms' }}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-light-outline-variant">
+            <div>
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                Project Task Board
+              </h2>
+              <p className="font-body text-body-md text-light-on-surface-variant mt-0.5">
+                Clear task ownership and status tracking. Tasks from departed members are flagged as unassigned.
+              </p>
+            </div>
+            {isMember && (
+              <button
+                type="button"
+                onClick={() => setShowTaskModal(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-light-primary hover:bg-light-on-primary-container text-light-on-primary font-label text-label-lg rounded self-start sm:self-auto"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add task</span>
+              </button>
+            )}
+          </div>
 
-                          {/* Owner prominently shown (PRD §4.9) */}
-                          <div className="pt-2 border-t border-gray-100 flex items-center justify-between text-[11px]">
-                            {t.is_unassigned ? (
-                              <span className="text-amber-800 font-bold flex items-center gap-1 bg-amber-100 px-2 py-0.5 rounded text-[10px]">
-                                <AlertTriangle className="w-3 h-3 text-amber-600" />
-                                Unassigned — needs owner
-                              </span>
-                            ) : (
-                              <span className="text-gray-700 font-semibold flex items-center gap-1">
-                                <User className="w-3 h-3 text-indigo-500" />
-                                {t.owner_name}
-                              </span>
+          {!isMember ? (
+            <div className="py-8 text-center font-body text-body-md text-light-on-surface-variant">
+              Only active team members can view and update the task execution board.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+              {['todo', 'in_progress', 'blocked', 'done'].map((col) => {
+                const colTasks = tasksByStatus[col] || [];
+                const colTitles = {
+                  todo: 'To do',
+                  in_progress: 'In progress',
+                  blocked: 'Blocked',
+                  done: 'Completed',
+                };
+
+                return (
+                  <div
+                    key={col}
+                    className="bg-light-surface-container-low p-3.5 rounded border border-light-outline-variant flex flex-col gap-3"
+                  >
+                    <div className="flex items-center justify-between px-1">
+                      <span className="font-label text-label-lg text-light-on-surface">
+                        {colTitles[col]}
+                      </span>
+                      <span className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
+                        {colTasks.length}
+                      </span>
+                    </div>
+
+                    <div className="space-y-2.5 flex-1">
+                      {colTasks.length === 0 ? (
+                        <div className="font-label text-label-md text-light-on-surface-variant text-center py-6 border border-dashed border-light-outline-variant rounded">
+                          No tasks
+                        </div>
+                      ) : (
+                        colTasks.map((t) => (
+                          <div
+                            key={t.id}
+                            className={`bg-light-surface p-3.5 rounded border space-y-2.5 ${
+                              t.is_unassigned
+                                ? 'border-warning bg-warning-container/25'
+                                : 'border-light-outline-variant'
+                            }`}
+                          >
+                            <div className="font-title text-title-md text-light-on-surface leading-snug">
+                              {t.title}
+                            </div>
+
+                            {t.description && (
+                              <p className="font-body text-body-md text-light-on-surface-variant line-clamp-2">
+                                {t.description}
+                              </p>
                             )}
-                          </div>
 
-                          {/* Deadline & Status Action */}
-                          <div className="flex items-center justify-between text-[10px] text-gray-400 pt-1">
-                            <span className="flex items-center gap-1">
-                              <Calendar className="w-3 h-3" />
-                              {new Date(t.deadline).toLocaleDateString()}
-                            </span>
+                            <div className="pt-2 border-t border-light-outline-variant flex items-center justify-between">
+                              {t.is_unassigned ? (
+                                <span className="inline-flex items-center gap-1 font-label text-label-md bg-warning-container text-on-warning-container px-2 py-0.5 rounded-sm">
+                                  <AlertTriangle className="w-3 h-3" />
+                                  Unassigned — needs owner
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 font-label text-label-md text-light-on-surface">
+                                  <User className="w-3.5 h-3.5 text-light-primary" />
+                                  {t.owner_name}
+                                </span>
+                              )}
+                            </div>
 
-                            <select
-                              value={t.status}
-                              onChange={(e) => handleUpdateTaskStatus(t.id, e.target.value)}
-                              className="text-[10px] p-1 border border-gray-200 rounded bg-gray-50 font-medium text-gray-700 cursor-pointer"
-                            >
-                              <option value="todo">To Do</option>
-                              <option value="in_progress">In Progress</option>
-                              <option value="blocked">Blocked</option>
-                              <option value="done">Done</option>
-                            </select>
-                          </div>
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <span className="inline-flex items-center gap-1 font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
+                                <Calendar className="w-3 h-3" />
+                                {new Date(t.deadline).toLocaleDateString('en-US', {
+                                  month: 'short',
+                                  day: 'numeric',
+                                })}
+                              </span>
 
-                          {/* Reassign if unassigned */}
-                          {t.is_unassigned && (
-                            <div className="pt-1">
+                              <select
+                                value={t.status}
+                                onChange={(e) => handleUpdateTaskStatus(t.id, e.target.value)}
+                                aria-label="Task status"
+                                className="px-2 py-1 border border-light-outline-variant rounded-sm bg-light-surface-container-low font-label text-label-md text-light-on-surface cursor-pointer"
+                              >
+                                <option value="todo">To do</option>
+                                <option value="in_progress">In progress</option>
+                                <option value="blocked">Blocked</option>
+                                <option value="done">Done</option>
+                              </select>
+                            </div>
+
+                            {t.is_unassigned && (
                               <select
                                 onChange={(e) => handleAssignTask(t.id, e.target.value)}
                                 defaultValue=""
-                                className="w-full text-[10px] p-1 border border-amber-300 rounded bg-white text-amber-900 font-bold"
+                                className="w-full px-2 py-1 border border-warning rounded-sm bg-light-surface font-label text-label-md text-light-on-surface"
                               >
-                                <option value="" disabled>Assign to member...</option>
+                                <option value="" disabled>
+                                  Assign to member...
+                                </option>
                                 {team.members?.map((mem) => (
                                   <option key={mem.user_id} value={mem.user_id}>
                                     {mem.name}
                                   </option>
                                 ))}
                               </select>
-                            </div>
-                          )}
-                        </div>
-                      ))
-                    )}
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+                );
+              })}
+            </div>
+          )}
+        </section>
       </div>
 
-      {/* MODAL 1: Missing Skill Candidate Finder (PRD §4.8 & §5.2) */}
+      {/* MODAL 1: Qualified Candidates */}
       {showCandidateModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-gray-100 max-h-[85vh] overflow-y-auto animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100 mb-4">
+        <div
+          className="fixed inset-0 bg-light-inverse-surface/40 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-light-surface border border-light-outline-variant rounded-md max-w-xl w-full p-6 shadow-xl max-h-[85vh] overflow-y-auto cf-enter">
+            <div className="flex items-start justify-between pb-3 border-b border-light-outline-variant mb-4">
               <div>
-                <h3 className="text-base font-bold text-gray-900">
-                  Qualified Candidates for <span className="text-indigo-600">{selectedMissingSkill}</span>
+                <h3 className="font-title text-title-lg text-light-on-surface">
+                  Qualified candidates for{' '}
+                  <span className="text-light-primary">{selectedMissingSkill}</span>
                 </h3>
-                <span className="text-xs text-gray-500">
-                  Rule-based matching: only verified skill owners are displayed.
-                </span>
+                <p className="font-label text-label-md text-light-on-surface-variant mt-0.5">
+                  Rule-based matching: only students with verified competence are listed.
+                </p>
               </div>
-              <button onClick={() => setShowCandidateModal(false)} className="text-gray-400 hover:text-gray-600">✕</button>
+              <button
+                type="button"
+                onClick={() => setShowCandidateModal(false)}
+                aria-label="Close modal"
+                className="p-1 rounded text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             {candidatesLoading ? (
-              <div className="py-8 text-center text-xs text-gray-400">Scanning eligible candidate pool...</div>
+              <div className="py-8 text-center font-body text-body-md text-light-on-surface-variant">
+                Scanning eligible candidate pool...
+              </div>
             ) : candidates.length === 0 ? (
-              /* PRD §4.8 & E5: "No match currently available" */
-              <div className="py-8 px-4 text-center">
-                <AlertCircle className="w-10 h-10 text-amber-500 mx-auto mb-2" />
-                <h4 className="text-sm font-bold text-gray-900 mb-1">No match currently available</h4>
-                <p className="text-xs text-gray-500 max-w-sm mx-auto mb-4">
-                  No registered student currently possesses verified competence in "{selectedMissingSkill}".
-                  Your team requirement will remain open.
+              <div className="py-8 px-4 text-center space-y-2">
+                <AlertCircle className="w-9 h-9 text-warning mx-auto" />
+                <h4 className="font-title text-title-md text-light-on-surface">
+                  No match currently available
+                </h4>
+                <p className="font-body text-body-md text-light-on-surface-variant max-w-sm mx-auto pb-2">
+                  No registered student currently holds verified competence in &ldquo;
+                  {selectedMissingSkill}&rdquo;. Your team requirement will remain open.
                 </p>
                 <button
+                  type="button"
                   onClick={() => setShowCandidateModal(false)}
-                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-lg"
+                  className="px-4 py-2 bg-light-surface border border-light-outline-variant hover:bg-light-surface-container-low text-light-on-surface font-label text-label-lg rounded"
                 >
-                  Keep Requirement Open
+                  Keep requirement open
                 </button>
               </div>
             ) : (
               <div className="space-y-3">
                 {candidates.map((cand) => (
-                  <div key={cand.user_id} className="p-4 rounded-xl border border-gray-200 bg-gray-50/50 flex flex-col justify-between">
-                    <div>
-                      <div className="flex items-start justify-between mb-1">
-                        <div>
-                          <span className="font-bold text-xs text-gray-900">{cand.name}</span>
-                          <span className="text-[11px] text-gray-500 block">{cand.email}</span>
-                        </div>
-                        <span className="text-sm font-black text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">
-                          {cand.score} pts
+                  <div
+                    key={cand.user_id}
+                    className="p-4 rounded border border-light-outline-variant bg-light-surface-container-low flex flex-col gap-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-title text-title-md text-light-on-surface">{cand.name}</p>
+                        <p className="font-label text-label-md text-light-on-surface-variant">
+                          {cand.email}
+                        </p>
+                      </div>
+                      <span className="font-mono text-mono-sm bg-light-primary-container text-light-on-primary-container px-2 py-0.5 rounded-sm tabular-nums">
+                        {cand.score} pts
+                      </span>
+                    </div>
+
+                    <p className="font-body text-body-md text-light-on-surface-variant bg-light-surface p-2.5 rounded border border-light-outline-variant">
+                      {cand.explanation}
+                    </p>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {cand.matched_skills.map((s, i) => (
+                        <span
+                          key={i}
+                          className="px-2 py-0.5 rounded-sm font-label text-label-md bg-success-container text-on-success-container"
+                        >
+                          {s}
                         </span>
-                      </div>
-
-                      {/* Explanation */}
-                      <p className="text-xs text-gray-600 my-2 bg-white p-2 rounded border border-gray-100 leading-relaxed">
-                        {cand.explanation}
-                      </p>
-
-                      <div className="flex flex-wrap gap-1">
-                        {cand.matched_skills.map((s, i) => (
-                          <span key={i} className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                            ✓ {s}
-                          </span>
-                        ))}
-                      </div>
+                      ))}
                     </div>
 
                     {isOwner && (
-                      <div className="mt-3 pt-2 border-t border-gray-100 flex justify-end">
+                      <div className="pt-2 border-t border-light-outline-variant flex justify-end">
                         <button
+                          type="button"
                           onClick={() => handleInviteCandidate(cand.user_id)}
-                          className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-2xs flex items-center gap-1 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-light-primary hover:bg-light-on-primary-container text-light-on-primary font-label text-label-md rounded"
                         >
-                          <Send className="w-3 h-3" />
-                          Invite to Team
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Invite to team</span>
                         </button>
                       </div>
                     )}
@@ -544,102 +698,124 @@ export const TeamDetail = () => {
         </div>
       )}
 
-      {/* MODAL 2: Add Task Modal (PRD §4.9) */}
+      {/* MODAL 2: Add Task */}
       {showTaskModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100 mb-4">
-              <h3 className="text-base font-bold text-gray-900">Add Project Task</h3>
-              <button onClick={() => setShowTaskModal(false)} className="text-gray-400 hover:text-gray-600">✕</button>
+        <div
+          className="fixed inset-0 bg-light-inverse-surface/40 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-light-surface border border-light-outline-variant rounded-md max-w-md w-full p-6 shadow-xl cf-enter">
+            <div className="flex items-center justify-between pb-3 border-b border-light-outline-variant mb-4">
+              <h3 className="font-title text-title-lg text-light-on-surface">Add project task</h3>
+              <button
+                type="button"
+                onClick={() => setShowTaskModal(false)}
+                aria-label="Close modal"
+                className="p-1 rounded text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             {taskError && (
-              <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+              <div className="mb-4 p-3 rounded bg-light-error-container font-label text-label-md text-light-on-error-container">
                 {taskError}
               </div>
             )}
 
-            <form onSubmit={handleCreateTask} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-gray-700 mb-1">Task Title *</label>
+            <form onSubmit={handleCreateTask} className="space-y-4">
+              <label className="flex flex-col gap-1.5">
+                <span className="font-label text-label-md text-light-on-surface">Task title *</span>
                 <input
                   type="text"
                   required
                   placeholder="e.g. Design BLE beacon signal filter"
                   value={taskForm.title}
                   onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })}
-                  className="w-full p-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-2 border border-light-outline-variant rounded bg-light-surface text-body-md text-light-on-surface"
                 />
-              </div>
+              </label>
 
-              <div>
-                <label className="block font-semibold text-gray-700 mb-1">Description (Optional)</label>
+              <label className="flex flex-col gap-1.5">
+                <span className="font-label text-label-md text-light-on-surface">
+                  Description (optional)
+                </span>
                 <textarea
                   rows={2}
                   placeholder="Specific deliverables and acceptance criteria..."
                   value={taskForm.description}
                   onChange={(e) => setTaskForm({ ...taskForm, description: e.target.value })}
-                  className="w-full p-2.5 border border-gray-300 rounded-lg"
+                  className="w-full p-3 border border-light-outline-variant rounded bg-light-surface text-body-md text-light-on-surface"
                 />
-              </div>
+              </label>
 
-              {/* Owner required and must be current team member (E7) */}
-              <div>
-                <label className="block font-semibold text-gray-700 mb-1">Assigned Owner * (Must be team member)</label>
+              <label className="flex flex-col gap-1.5">
+                <span className="font-label text-label-md text-light-on-surface">
+                  Assigned owner * (must be active team member)
+                </span>
                 <select
                   required
                   value={taskForm.owner_id}
                   onChange={(e) => setTaskForm({ ...taskForm, owner_id: e.target.value })}
-                  className="w-full p-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
+                  className="w-full px-3 py-2 border border-light-outline-variant rounded bg-light-surface text-body-md text-light-on-surface"
                 >
-                  <option value="" disabled>Select active team member...</option>
+                  <option value="" disabled>
+                    Select active team member...
+                  </option>
                   {team.members?.map((mem) => (
                     <option key={mem.user_id} value={mem.user_id}>
                       {mem.name} ({mem.role})
                     </option>
                   ))}
                 </select>
+              </label>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="flex flex-col gap-1.5">
+                  <span className="font-label text-label-md text-light-on-surface">
+                    Task deadline *
+                  </span>
+                  <input
+                    type="datetime-local"
+                    required
+                    value={taskForm.deadline}
+                    onChange={(e) => setTaskForm({ ...taskForm, deadline: e.target.value })}
+                    className="w-full px-3 py-2 border border-light-outline-variant rounded bg-light-surface text-body-md text-light-on-surface"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1.5">
+                  <span className="font-label text-label-md text-light-on-surface">
+                    Initial status
+                  </span>
+                  <select
+                    value={taskForm.status}
+                    onChange={(e) => setTaskForm({ ...taskForm, status: e.target.value })}
+                    className="w-full px-3 py-2 border border-light-outline-variant rounded bg-light-surface text-body-md text-light-on-surface"
+                  >
+                    <option value="todo">To do</option>
+                    <option value="in_progress">In progress</option>
+                    <option value="blocked">Blocked</option>
+                    <option value="done">Done</option>
+                  </select>
+                </label>
               </div>
 
-              <div>
-                <label className="block font-semibold text-gray-700 mb-1">Task Deadline *</label>
-                <input
-                  type="datetime-local"
-                  required
-                  value={taskForm.deadline}
-                  onChange={(e) => setTaskForm({ ...taskForm, deadline: e.target.value })}
-                  className="w-full p-2.5 border border-gray-300 rounded-lg"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-gray-700 mb-1">Initial Status</label>
-                <select
-                  value={taskForm.status}
-                  onChange={(e) => setTaskForm({ ...taskForm, status: e.target.value })}
-                  className="w-full p-2.5 border border-gray-300 rounded-lg bg-white"
-                >
-                  <option value="todo">To Do</option>
-                  <option value="in_progress">In Progress</option>
-                  <option value="blocked">Blocked</option>
-                  <option value="done">Done</option>
-                </select>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+              <div className="flex justify-end gap-2.5 pt-3 border-t border-light-outline-variant">
                 <button
                   type="button"
                   onClick={() => setShowTaskModal(false)}
-                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-bold"
+                  className="px-4 py-2 bg-light-surface border border-light-outline-variant hover:bg-light-surface-container-low text-light-on-surface font-label text-label-lg rounded"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={taskSubmitting}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold disabled:opacity-50"
+                  className="px-4 py-2 bg-light-primary hover:bg-light-on-primary-container text-light-on-primary font-label text-label-lg rounded disabled:opacity-50"
                 >
-                  {taskSubmitting ? 'Creating...' : 'Create Task'}
+                  {taskSubmitting ? 'Creating...' : 'Create task'}
                 </button>
               </div>
             </form>

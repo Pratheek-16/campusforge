@@ -1,13 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { StatusBadge } from '../components/StatusBadge';
 import { EventCheckoutModal } from '../components/EventCheckoutModal';
 import {
-  Calendar,
   Building,
-  GraduationCap,
   MapPin,
   ExternalLink,
   Bookmark,
@@ -15,19 +14,23 @@ import {
   XCircle,
   AlertTriangle,
   Sparkles,
-  FileText,
-  Clock,
   ArrowLeft,
-  Send,
-  HelpCircle,
-  TicketIcon,
-  CreditCard
+  Ticket as TicketIcon,
+  CreditCard,
+  X,
 } from 'lucide-react';
+
+function getInitials(name) {
+  if (!name) return 'CF';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
 
 export const OpportunityDetail = () => {
   const { id } = useParams();
-  const navigate = useNavigate();
   const { user, role } = useAuth();
+  const { showToast } = useToast();
 
   const [opp, setOpp] = useState(null);
   const [fit, setFit] = useState(null);
@@ -36,7 +39,6 @@ export const OpportunityDetail = () => {
   const [fitLoading, setFitLoading] = useState(false);
   const [summaryLoading, setSummaryLoading] = useState(false);
 
-  // Modals
   const [showSummaryModal, setShowSummaryModal] = useState(false);
   const [showApplyModal, setShowApplyModal] = useState(false);
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
@@ -44,9 +46,20 @@ export const OpportunityDetail = () => {
   const [applyNote, setApplyNote] = useState('');
   const [submittingApply, setSubmittingApply] = useState(false);
   const [applyError, setApplyError] = useState('');
-  const [registeredSuccess, setRegisteredSuccess] = useState(false);
 
   const isEventCategory = (cat) => cat && cat !== 'internship';
+
+  const fetchFit = async () => {
+    setFitLoading(true);
+    try {
+      const fitData = await api.getOpportunityFit(id);
+      setFit(fitData);
+    } catch (err) {
+      console.log('Fit assessment unavailable:', err);
+    } finally {
+      setFitLoading(false);
+    }
+  };
 
   const fetchOpportunity = async () => {
     setLoading(true);
@@ -56,12 +69,13 @@ export const OpportunityDetail = () => {
 
       if (role === 'student') {
         fetchFit();
-        // Check if already registered for event
         if (isEventCategory(data.category)) {
           try {
             const ticket = await api.getMyTicket(data.id);
             setMyTicket(ticket);
-          } catch (_) {}
+          } catch (_) {
+            setMyTicket(null);
+          }
         }
       }
     } catch (err) {
@@ -71,17 +85,9 @@ export const OpportunityDetail = () => {
     }
   };
 
-  const fetchFit = async () => {
-    setFitLoading(true);
-    try {
-      const fitData = await api.getOpportunityFit(id);
-      setFit(fitData);
-    } catch (err) {
-      console.log('Fit assessment error (profile may be incomplete):', err);
-    } finally {
-      setFitLoading(false);
-    }
-  };
+  useEffect(() => {
+    fetchOpportunity();
+  }, [id, role]);
 
   const handleOpenSummary = async () => {
     setShowSummaryModal(true);
@@ -92,6 +98,7 @@ export const OpportunityDetail = () => {
         setSummary(sumData);
       } catch (err) {
         console.error('Failed to generate summary:', err);
+        showToast('Could not generate executive summary', 'error');
       } finally {
         setSummaryLoading(false);
       }
@@ -104,12 +111,14 @@ export const OpportunityDetail = () => {
       if (opp.is_saved) {
         await api.unsaveOpportunity(opp.id);
         setOpp({ ...opp, is_saved: false });
+        showToast('Removed from saved opportunities', 'info');
       } else {
         await api.saveOpportunity(opp.id);
         setOpp({ ...opp, is_saved: true });
+        showToast('Saved to your opportunities list');
       }
     } catch (err) {
-      alert(`Save toggle failed: ${err.message}`);
+      showToast(`Save toggle failed: ${err.message}`, 'error');
     }
   };
 
@@ -120,8 +129,9 @@ export const OpportunityDetail = () => {
     try {
       const res = await api.applyToOpportunity(opp.id, { note: applyNote });
       setShowApplyModal(false);
+      setApplyNote('');
       setOpp({ ...opp, application_status: res.status });
-      alert('Application submitted successfully!');
+      showToast(`Application submitted to ${opp.organizer_name}`);
     } catch (err) {
       setApplyError(err.message);
     } finally {
@@ -131,485 +141,629 @@ export const OpportunityDetail = () => {
 
   const handleCheckoutSuccess = (ticket) => {
     setMyTicket(ticket);
-    setShowCheckoutModal(false);
+    showToast('Event registration confirmed');
   };
-
-  useEffect(() => {
-    fetchOpportunity();
-  }, [id, role]);
 
   if (loading) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-12 text-center text-gray-500">
-        <div className="w-8 h-8 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
-        Loading opportunity details...
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-12 flex flex-col gap-6">
+        <div className="h-32 bg-light-surface border border-light-outline-variant rounded-md cf-skeleton" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8 h-72 bg-light-surface border border-light-outline-variant rounded-md cf-skeleton" />
+          <div className="lg:col-span-4 h-72 bg-light-surface border border-light-outline-variant rounded-md cf-skeleton" />
+        </div>
       </div>
     );
   }
 
   if (!opp) {
     return (
-      <div className="max-w-md mx-auto px-4 py-16 text-center">
-        <h2 className="text-xl font-bold text-gray-900 mb-2">Opportunity Not Found</h2>
-        <p className="text-sm text-gray-500 mb-4">This listing may have been removed or does not exist.</p>
-        <Link to="/opportunities" className="text-indigo-600 font-semibold text-sm hover:underline">
-          ← Back to Directory
+      <div className="max-w-md mx-auto px-4 py-16 text-center space-y-3">
+        <h2 className="font-headline text-headline-md text-light-on-surface">
+          Opportunity not found
+        </h2>
+        <p className="font-body text-body-md text-light-on-surface-variant">
+          This listing may have been withdrawn or does not exist.
+        </p>
+        <Link
+          to="/opportunities"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-light-primary text-light-on-primary font-label text-label-lg"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Back to directory
         </Link>
       </div>
     );
   }
 
-  const isExpired = opp.computed_status === 'expired' || opp.computed_status === 'closed' || opp.computed_status === 'completed';
+  const isExpired =
+    opp.computed_status === 'expired' ||
+    opp.computed_status === 'closed' ||
+    opp.computed_status === 'completed';
   const isNullDeadline = opp.computed_status === 'invalid_deadline';
-  const canApply = !isExpired && !isNullDeadline;
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      {/* Back button */}
-      <Link
-        to="/opportunities"
-        className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-500 hover:text-indigo-600 transition-colors mb-4"
-      >
-        <ArrowLeft className="w-4 h-4" />
-        Back to Directory
-      </Link>
-
-      {/* Main Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Left Column: Full Details */}
-        <div className="lg:col-span-2 space-y-6">
-          <div className="bg-white rounded-2xl border border-gray-200 p-6 sm:p-8 shadow-xs">
-            {/* Header info */}
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <div className="flex items-center gap-2">
-                <StatusBadge status={opp.computed_status} />
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 capitalize">
-                  {opp.category.replace('_', ' ')}
-                </span>
-              </div>
-              {role === 'student' && (
-                <button
-                  onClick={handleToggleSave}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                    opp.is_saved
-                      ? 'bg-amber-50 border-amber-300 text-amber-700'
-                      : 'border-gray-200 text-gray-600 hover:bg-gray-50'
-                  }`}
-                >
-                  <Bookmark className="w-4 h-4 fill-current" />
-                  {opp.is_saved ? 'Saved' : 'Save Opportunity'}
-                </button>
-              )}
-            </div>
-
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
-              {opp.title}
-            </h1>
-
-            <div className="flex flex-wrap items-center gap-4 text-xs text-gray-500 mt-2 pb-4 border-b border-gray-100">
-              <div className="flex items-center gap-1.5">
-                <Building className="w-4 h-4 text-gray-400" />
-                <span className="font-semibold text-gray-700">{opp.organizer_name}</span>
-              </div>
-              {opp.venue && (
-                <div className="flex items-center gap-1.5">
-                  <MapPin className="w-4 h-4 text-gray-400" />
-                  <span>{opp.venue}</span>
-                </div>
-              )}
-              {opp.online_link && (
-                <a
-                  href={opp.online_link}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center gap-1 text-indigo-600 hover:underline"
-                >
-                  <span>Online Link</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              )}
-            </div>
-
-            {/* Quick Actions (View Summary) */}
-            <div className="flex items-center gap-3 my-5">
-              <button
-                onClick={handleOpenSummary}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition-colors border border-indigo-200 cursor-pointer shadow-2xs"
-              >
-                <Sparkles className="w-4 h-4 text-indigo-600" />
-                View Executive Summary
-              </button>
-            </div>
-
-            {/* Description */}
-            <div className="mt-6">
-              <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider mb-2">
-                About the Opportunity
-              </h2>
-              <p className="text-sm text-gray-700 leading-relaxed whitespace-pre-line">
-                {opp.description}
-              </p>
-            </div>
-
-            {/* Eligibility */}
-            <div className="mt-6 pt-6 border-t border-gray-100">
-              <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider mb-2">
-                Eligibility Criteria
-              </h2>
-              <div className="bg-gray-50 rounded-xl p-4 text-xs space-y-2 border border-gray-200">
-                {opp.eligibility_text && (
-                  <p className="text-gray-800 font-medium">{opp.eligibility_text}</p>
-                )}
-                <div className="flex flex-wrap gap-4 text-gray-600 pt-1">
-                  <div>
-                    <span className="font-semibold text-gray-700">Eligible Academic Years: </span>
-                    {opp.allowed_years && opp.allowed_years.length > 0
-                      ? opp.allowed_years.join(', ')
-                      : 'All undergraduate & graduate years'}
-                  </div>
-                  <div>
-                    <span className="font-semibold text-gray-700">Eligible Departments: </span>
-                    {opp.allowed_depts && opp.allowed_depts.length > 0
-                      ? opp.allowed_depts.join(', ')
-                      : 'All engineering & science branches'}
-                  </div>
-                </div>
-
-                {opp.strict_eligibility && (
-                  <div className="flex items-center gap-1.5 text-rose-700 font-semibold pt-1">
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    Strict Verification: Applications will be programmatically blocked if year or department does not match.
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Required Skills */}
-            {opp.required_skills && opp.required_skills.length > 0 && (
-              <div className="mt-6 pt-6 border-t border-gray-100">
-                <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider mb-2">
-                  Required Competencies
-                </h2>
-                <div className="flex flex-wrap gap-2">
-                  {opp.required_skills.map((skill, i) => (
-                    <span
-                      key={i}
-                      className="px-3 py-1 rounded-lg text-xs font-semibold bg-gray-100 text-gray-800"
-                    >
-                      {skill}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
+    <div className="flex flex-col">
+      {/* Contextual Sub-Header */}
+      <div className="bg-light-surface border-b border-light-outline-variant px-4 sm:px-6 lg:px-8 py-3">
+        <div className="max-w-[1200px] mx-auto flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link
+              to="/opportunities"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-light-outline-variant bg-light-surface text-light-on-surface hover:bg-light-surface-container-low font-label text-label-lg transition-colors shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back</span>
+            </Link>
+            <span className="text-light-outline-variant hidden sm:inline" aria-hidden="true">
+              /
+            </span>
+            <span className="font-label text-label-lg text-light-on-surface-variant truncate hidden sm:inline">
+              {opp.organizer_name} · {opp.title}
+            </span>
           </div>
-        </div>
 
-        {/* Right Column: Fit Engine & Apply Actions */}
-        <div className="space-y-6">
-          {/* Fit Assessment Panel (Core differentiator) */}
-          {role === 'student' ? (
-            <div className="bg-white rounded-2xl border border-indigo-100 p-6 shadow-sm relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-bl from-indigo-50 to-transparent rounded-bl-full pointer-events-none"></div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenSummary}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface hover:border-light-primary font-label text-label-lg transition-colors"
+            >
+              <Sparkles className="w-4 h-4 text-light-primary" />
+              <span className="hidden sm:inline">Executive summary</span>
+              <span className="sm:hidden">Summary</span>
+            </button>
 
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-indigo-600" />
-                  <h3 className="text-base font-bold text-gray-900">Your Fit Breakdown</h3>
-                </div>
-                {fit && (
-                  <div className="text-right">
-                    <span className="text-2xl font-black text-indigo-600">{fit.score}</span>
-                    <span className="text-xs text-gray-400 font-bold">/100</span>
-                  </div>
-                )}
-              </div>
-
-              {fitLoading ? (
-                <div className="py-6 text-center text-xs text-gray-400">Computing profile match...</div>
-              ) : fit ? (
-                <div className="space-y-4">
-                  {/* Fit Level Badge */}
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide ${
-                        fit.label === 'Strong'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : fit.label === 'Partial'
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-rose-100 text-rose-800'
-                      }`}
-                    >
-                      {fit.label} Match
-                    </span>
-                    <span className="text-xs text-gray-500">
-                      {fit.is_eligible ? 'Eligible to apply' : 'Eligibility mismatch'}
-                    </span>
-                  </div>
-
-                  {/* Matched vs Missing Skills */}
-                  <div className="space-y-2 pt-2 border-t border-gray-100">
-                    <div className="text-xs font-semibold text-gray-700">Matched Skills ({fit.matched_skills.length})</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {fit.matched_skills.length > 0 ? (
-                        fit.matched_skills.map((s, idx) => (
-                          <span
-                            key={idx}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200"
-                          >
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                            {s}
-                          </span>
-                        ))
-                      ) : (
-                        <span className="text-xs text-gray-400 italic">None of the required skills matched yet</span>
-                      )}
-                    </div>
-                  </div>
-
-                  {fit.missing_skills.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="text-xs font-semibold text-gray-700">Missing Skills ({fit.missing_skills.length})</div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {fit.missing_skills.map((s, idx) => (
-                          <span
-                            key={idx}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200"
-                          >
-                            <XCircle className="w-3 h-3 text-rose-500" />
-                            {s}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Reasons list */}
-                  <div className="pt-2 border-t border-gray-100">
-                    <div className="text-xs font-semibold text-gray-700 mb-1.5">Match Explanation</div>
-                    <ul className="text-xs text-gray-600 space-y-1">
-                      {fit.reasons.map((r, i) => (
-                        <li key={i} className="flex items-start gap-1.5">
-                          <span className="text-indigo-500 mt-0.5">•</span>
-                          <span>{r}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  {/* Availability Note */}
-                  <div className="text-[11px] text-gray-500 bg-gray-50 p-2.5 rounded-lg border border-gray-200">
-                    {fit.availability_note}
-                  </div>
-                </div>
-              ) : (
-                <div className="text-xs text-gray-500 py-3 text-center">
-                  <p className="mb-2">Complete your student skills profile to see your personalized match analysis.</p>
-                  <Link to="/profile" className="text-indigo-600 font-bold hover:underline">
-                    Edit Profile →
-                  </Link>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="bg-gray-50 rounded-2xl border border-gray-200 p-6 text-center text-xs text-gray-500">
-              <p className="font-semibold text-gray-700 mb-1">Fit Intelligence</p>
-              <p>Log in as a student to evaluate your automated fit score, skill matches, and eligibility analysis.</p>
-            </div>
-          )}
-
-          {/* Application Action Card */}
-          <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs space-y-4">
-            <h3 className="text-base font-bold text-gray-900">Application Status</h3>
-
-            {/* Key Deadlines */}
-            <div className="text-xs space-y-1.5 text-gray-600">
-              <div className="flex justify-between">
-                <span className="text-gray-500">Deadline:</span>
-                <span className="font-semibold text-gray-900">
-                  {isNullDeadline
-                    ? 'Deadline not specified'
-                    : opp.deadline_at
-                    ? new Date(opp.deadline_at).toLocaleString()
-                    : 'Open'}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Event Start:</span>
-                <span className="font-semibold text-gray-900">
-                  {new Date(opp.start_at).toLocaleDateString()}
-                </span>
-              </div>
-            </div>
-
-            {/* Application State / Action Buttons */}
-            {/* ── INTERNSHIP: standard apply flow ── */}
-            {opp.category === 'internship' ? (
-              opp.application_status ? (
-                <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl text-center">
-                  <span className="text-xs font-medium text-gray-600 block mb-1">You have applied:</span>
-                  <StatusBadge status={opp.application_status} />
-                </div>
-              ) : isNullDeadline ? (
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>Applications are blocked because no deadline was specified by the organizer.</span>
-                </div>
-              ) : isExpired ? (
-                <div className="p-3 bg-gray-100 border border-gray-300 rounded-xl text-xs text-gray-700 text-center font-medium">
-                  Applications closed (Deadline passed or opportunity closed).
-                </div>
-              ) : role === 'student' ? (
-                <button
-                  onClick={() => setShowApplyModal(true)}
-                  className="w-full py-2.5 px-4 text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors cursor-pointer"
-                >
-                  Apply for Internship
-                </button>
-              ) : (
-                <div className="text-xs text-gray-500 text-center">
-                  Sign in with a Student account to apply directly.
-                </div>
-              )
-            ) : (
-              /* ── EVENTS: Hybrid checkout (in-app + external link) ── */
-              <>
-                {/* Already registered — show ticket */}
-                {myTicket ? (
-                  <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2">
-                    <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      You're Registered!
-                    </div>
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-gray-500">Ticket Code</span>
-                      <span className="font-mono font-black text-gray-900 bg-white border border-emerald-200 px-2.5 py-1 rounded-lg">
-                        {myTicket.ticket_code}
-                      </span>
-                    </div>
-                    {myTicket.payment_status === 'paid_upi' && (
-                      <div className="text-xs text-emerald-700 bg-white border border-emerald-200 rounded-lg px-2.5 py-1.5">
-                        ₹{myTicket.amount_paid} paid · Ref: {myTicket.payment_reference}
-                      </div>
-                    )}
-                  </div>
-                ) : isNullDeadline ? (
-                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                    <span>Registration blocked — no deadline was specified by the organizer.</span>
-                  </div>
-                ) : isExpired ? (
-                  <div className="p-3 bg-gray-100 border border-gray-300 rounded-xl text-xs text-gray-700 text-center font-medium">
-                    Registrations closed (Event ended or deadline passed).
-                  </div>
-                ) : role === 'student' ? (
-                  <div className="space-y-2">
-                    {/* Registration fee badge if paid event */}
-                    {opp.is_paid && opp.fee_amount > 0 && (
-                      <div className="flex items-center justify-between text-xs bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                        <span className="text-amber-800 font-semibold flex items-center gap-1.5">
-                          <CreditCard className="w-3.5 h-3.5" />
-                          Registration Fee
-                        </span>
-                        <span className="font-black text-amber-900">₹{opp.fee_amount}</span>
-                      </div>
-                    )}
-
-                    {/* Primary CTA — opens hybrid checkout modal */}
-                    <button
-                      onClick={() => setShowCheckoutModal(true)}
-                      className="w-full py-2.5 px-4 text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors cursor-pointer flex items-center justify-center gap-2"
-                    >
-                      <TicketIcon className="w-4 h-4" />
-                      {opp.is_paid ? `Register & Pay ₹${opp.fee_amount}` : 'Register for Event'}
-                    </button>
-
-                    {/* External link quick access */}
-                    {opp.registration_link && (
-                      <a
-                        href={opp.registration_link}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="w-full py-2 px-4 text-xs font-semibold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors flex items-center justify-center gap-1.5"
-                      >
-                        Also available: External Google Form
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    )}
-                  </div>
-                ) : (
-                  <div className="text-xs text-gray-500 text-center">
-                    Sign in with a Student account to register.
-                  </div>
-                )}
-              </>
+            {role === 'student' && (
+              <button
+                type="button"
+                onClick={handleToggleSave}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded border font-label text-label-lg transition-colors ${
+                  opp.is_saved
+                    ? 'border-light-primary bg-light-primary-container text-light-on-primary-container'
+                    : 'border-light-outline-variant bg-light-surface text-light-on-surface hover:bg-light-surface-container-low'
+                }`}
+              >
+                <Bookmark
+                  className={`w-4 h-4 ${opp.is_saved ? 'fill-light-primary text-light-primary' : ''}`}
+                />
+                <span>{opp.is_saved ? 'Saved' : 'Save'}</span>
+              </button>
             )}
           </div>
         </div>
       </div>
 
+      {/* Main Content */}
+      <div className="max-w-[1200px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col gap-6">
+        {/* Hero Identity Card */}
+        <section className="bg-light-surface border border-light-outline-variant rounded-md p-6 flex flex-col md:flex-row md:items-center justify-between gap-6 cf-enter">
+          <div className="flex items-start gap-4 min-w-0">
+            <div className="w-14 h-14 rounded-md bg-light-primary-container text-light-on-primary-container flex items-center justify-center shrink-0 font-headline text-headline-md">
+              {getInitials(opp.organizer_name || opp.title)}
+            </div>
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-label text-label-lg text-light-primary">
+                  {opp.organizer_name}
+                </span>
+                <span className="text-light-outline-variant">·</span>
+                <span className="font-label text-label-md text-light-on-surface-variant capitalize">
+                  {(opp.category || '').replace('_', ' ')}
+                </span>
+                <StatusBadge status={opp.computed_status} />
+                {opp.college && (
+                  <span className="font-label text-label-md bg-light-surface-container text-light-on-surface-variant px-2 py-0.5 rounded-sm">
+                    {opp.college}
+                  </span>
+                )}
+              </div>
+
+              <h1 className="font-headline text-headline-lg text-light-on-surface text-balance">
+                {opp.title}
+              </h1>
+
+              <div className="flex flex-wrap items-center gap-4 font-label text-label-md text-light-on-surface-variant">
+                <span className="inline-flex items-center gap-1.5">
+                  <Building className="w-3.5 h-3.5" />
+                  {opp.organizer_name}
+                </span>
+                {opp.venue && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5" />
+                    {opp.venue}
+                  </span>
+                )}
+                {opp.online_link && (
+                  <a
+                    href={opp.online_link}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-light-primary hover:underline"
+                  >
+                    <span>Online link</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-5 shrink-0 border-t md:border-t-0 pt-4 md:pt-0 border-light-outline-variant">
+            <div className="text-left md:text-right">
+              <p className="font-label text-label-md text-light-on-surface-variant">
+                Application deadline
+              </p>
+              <p className="font-title text-title-lg text-light-on-surface tabular-nums mt-0.5">
+                {isNullDeadline
+                  ? 'Not specified'
+                  : opp.deadline_at
+                  ? new Date(opp.deadline_at).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })
+                  : 'Rolling'}
+              </p>
+            </div>
+            <div className="h-10 w-px bg-light-outline-variant" />
+            <div className="text-left md:text-right">
+              <p className="font-label text-label-md text-light-on-surface-variant">Start date</p>
+              <p className="font-title text-title-lg text-light-on-surface tabular-nums mt-0.5">
+                {opp.start_at
+                  ? new Date(opp.start_at).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })
+                  : 'TBD'}
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Two-Column Detail Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Column (8 cols) */}
+          <div className="lg:col-span-8 flex flex-col gap-6 cf-enter" style={{ animationDelay: '40ms' }}>
+            <section className="bg-light-surface border border-light-outline-variant rounded-md p-6 flex flex-col gap-4">
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                About the opportunity
+              </h2>
+              <p className="font-body text-body-lg text-light-on-surface-variant leading-relaxed whitespace-pre-line">
+                {opp.description}
+              </p>
+            </section>
+
+            <section className="bg-light-surface border border-light-outline-variant rounded-md p-6 flex flex-col gap-4">
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                Eligibility &amp; requirements
+              </h2>
+
+              {opp.eligibility_text && (
+                <p className="font-body text-body-md text-light-on-surface bg-light-surface-container-low border border-light-outline-variant rounded p-3.5">
+                  {opp.eligibility_text}
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="bg-light-surface-container-low border border-light-outline-variant rounded p-4">
+                  <p className="font-label text-label-md text-light-on-surface-variant">
+                    Eligible academic years
+                  </p>
+                  <p className="font-title text-title-md text-light-on-surface mt-1">
+                    {opp.allowed_years && opp.allowed_years.length > 0
+                      ? opp.allowed_years.map((y) => `Year ${y}`).join(', ')
+                      : 'All undergraduate & graduate years'}
+                  </p>
+                </div>
+                <div className="bg-light-surface-container-low border border-light-outline-variant rounded p-4">
+                  <p className="font-label text-label-md text-light-on-surface-variant">
+                    Eligible departments
+                  </p>
+                  <p className="font-title text-title-md text-light-on-surface mt-1">
+                    {opp.allowed_depts && opp.allowed_depts.length > 0
+                      ? opp.allowed_depts.join(', ')
+                      : 'All engineering & science departments'}
+                  </p>
+                </div>
+              </div>
+
+              {opp.strict_eligibility && (
+                <div className="p-3.5 rounded bg-light-error-container border border-light-outline-variant font-label text-label-md text-light-on-error-container flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Strict verification enforced: applications are automatically blocked if your academic year or department does not match.
+                  </span>
+                </div>
+              )}
+
+              {opp.required_skills && opp.required_skills.length > 0 && (
+                <div className="pt-2">
+                  <p className="font-label text-label-lg text-light-on-surface mb-2.5">
+                    Required competencies
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {opp.required_skills.map((skill, i) => {
+                      const isMatched = fit?.matched_skills?.some(
+                        (ms) => ms.toLowerCase() === skill.toLowerCase()
+                      );
+                      return (
+                        <span
+                          key={i}
+                          className={`font-label text-label-md px-2.5 py-1 rounded-sm ${
+                            isMatched
+                              ? 'bg-light-primary-container text-light-on-primary-container'
+                              : 'bg-light-surface-container text-light-on-surface-variant'
+                          }`}
+                        >
+                          {skill}
+                          {isMatched ? ' · Matched' : ''}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Right Sidebar (4 cols) */}
+          <aside className="lg:col-span-4 flex flex-col gap-5 cf-enter" style={{ animationDelay: '80ms' }}>
+            {/* Fit Breakdown */}
+            {role === 'student' ? (
+              <section className="bg-light-surface border border-light-outline-variant rounded-md p-5 flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-title text-title-lg text-light-on-surface">
+                    Fit Analysis
+                  </h2>
+                  {fit && (
+                    <span
+                      className={`font-mono text-mono-sm px-2.5 py-1 rounded-sm tabular-nums ${
+                        fit.label === 'Strong'
+                          ? 'bg-success-container text-on-success-container'
+                          : fit.label === 'Partial'
+                          ? 'bg-warning-container text-on-warning-container'
+                          : 'bg-light-error-container text-light-on-error-container'
+                      }`}
+                    >
+                      {fit.score}/100 · {fit.label}
+                    </span>
+                  )}
+                </div>
+
+                {fitLoading ? (
+                  <div className="py-6 text-center font-label text-label-md text-light-on-surface-variant">
+                    Computing profile match...
+                  </div>
+                ) : fit ? (
+                  <>
+                    <div className="w-full h-2 bg-light-surface-container rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${
+                          fit.label === 'Strong'
+                            ? 'bg-success'
+                            : fit.label === 'Partial'
+                            ? 'bg-warning'
+                            : 'bg-light-error'
+                        }`}
+                        style={{ width: `${Math.min(100, Math.max(0, fit.score))}%` }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between font-label text-label-md">
+                      <span className="text-light-on-surface-variant">Academic eligibility</span>
+                      <span
+                        className={
+                          fit.is_eligible ? 'text-on-success-container' : 'text-light-on-error-container'
+                        }
+                      >
+                        {fit.is_eligible ? 'Verified' : 'Mismatch'}
+                      </span>
+                    </div>
+
+                    <div className="border-t border-light-outline-variant pt-3 flex flex-col gap-2">
+                      <p className="font-label text-label-md text-light-on-surface">
+                        Matched skills ({fit.matched_skills.length})
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {fit.matched_skills.length > 0 ? (
+                          fit.matched_skills.map((s, idx) => (
+                            <span
+                              key={idx}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm font-label text-label-md bg-success-container text-on-success-container"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              {s}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="font-label text-label-md text-light-on-surface-variant italic">
+                            None matched yet
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {fit.missing_skills.length > 0 && (
+                      <div className="flex flex-col gap-2">
+                        <p className="font-label text-label-md text-light-on-surface">
+                          Missing skills ({fit.missing_skills.length})
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {fit.missing_skills.map((s, idx) => (
+                            <span
+                              key={idx}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm font-label text-label-md bg-light-error-container text-light-on-error-container"
+                            >
+                              <XCircle className="w-3 h-3" />
+                              {s}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {fit.reasons && fit.reasons.length > 0 && (
+                      <div className="border-t border-light-outline-variant pt-3">
+                        <p className="font-label text-label-md text-light-on-surface mb-1.5">
+                          Match explanation
+                        </p>
+                        <ul className="space-y-1 font-body text-body-md text-light-on-surface-variant">
+                          {fit.reasons.map((r, i) => (
+                            <li key={i} className="flex items-start gap-2">
+                              <span className="text-light-primary mt-0.5">•</span>
+                              <span>{r}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {fit.availability_note && (
+                      <div className="p-2.5 rounded bg-light-surface-container-low border border-light-outline-variant font-label text-label-md text-light-on-surface-variant">
+                        {fit.availability_note}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="py-3 text-center space-y-2">
+                    <p className="font-body text-body-md text-light-on-surface-variant">
+                      Complete your student skills profile to see your personalized match analysis.
+                    </p>
+                    <Link
+                      to="/profile"
+                      className="inline-block font-label text-label-lg text-light-primary hover:underline"
+                    >
+                      Complete profile →
+                    </Link>
+                  </div>
+                )}
+              </section>
+            ) : (
+              <section className="bg-light-surface border border-light-outline-variant rounded-md p-5 text-center space-y-1.5">
+                <h2 className="font-title text-title-md text-light-on-surface">Fit Intelligence</h2>
+                <p className="font-body text-body-md text-light-on-surface-variant">
+                  Sign in with a student account to evaluate your automated skill fit and eligibility.
+                </p>
+              </section>
+            )}
+
+            {/* Application / Registration Action Card */}
+            <section className="bg-light-surface border border-light-outline-variant rounded-md p-5 flex flex-col gap-4">
+              <h2 className="font-title text-title-lg text-light-on-surface">
+                {opp.category === 'internship' ? 'Application Status' : 'Event Registration'}
+              </h2>
+
+              <div className="space-y-2 font-label text-label-md border-b border-light-outline-variant pb-3">
+                <div className="flex justify-between">
+                  <span className="text-light-on-surface-variant">Deadline</span>
+                  <span className="font-mono text-light-on-surface tabular-nums">
+                    {isNullDeadline
+                      ? 'Not specified'
+                      : opp.deadline_at
+                      ? new Date(opp.deadline_at).toLocaleString()
+                      : 'Open'}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-light-on-surface-variant">Starts</span>
+                  <span className="font-mono text-light-on-surface tabular-nums">
+                    {new Date(opp.start_at).toLocaleDateString()}
+                  </span>
+                </div>
+              </div>
+
+              {opp.category === 'internship' ? (
+                opp.application_status ? (
+                  <div className="p-3.5 bg-light-surface-container-low border border-light-outline-variant rounded flex items-center justify-between">
+                    <span className="font-label text-label-md text-light-on-surface-variant">
+                      Application submitted
+                    </span>
+                    <StatusBadge status={opp.application_status} />
+                  </div>
+                ) : isNullDeadline ? (
+                  <div className="p-3 bg-warning-container rounded font-label text-label-md text-on-warning-container flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      Applications are blocked because no deadline was specified by the organizer.
+                    </span>
+                  </div>
+                ) : isExpired ? (
+                  <div className="p-3 bg-light-surface-container rounded font-label text-label-md text-light-on-surface-variant text-center">
+                    Applications closed (deadline passed or listing closed).
+                  </div>
+                ) : role === 'student' ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowApplyModal(true)}
+                    className="w-full py-2.5 px-4 rounded bg-light-primary text-light-on-primary hover:bg-light-on-primary-container active:scale-[0.98] font-label text-label-lg transition-all duration-state-change"
+                  >
+                    Apply for internship
+                  </button>
+                ) : (
+                  <p className="font-body text-body-md text-light-on-surface-variant text-center">
+                    Sign in with a student account to apply directly.
+                  </p>
+                )
+              ) : myTicket ? (
+                <div className="p-4 bg-success-container rounded space-y-2.5">
+                  <div className="flex items-center gap-2 font-title text-title-md text-on-success-container">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>You&apos;re registered</span>
+                  </div>
+                  <div className="flex items-center justify-between font-label text-label-md">
+                    <span className="text-on-success-container">Ticket code</span>
+                    <span className="font-mono text-mono-sm bg-light-surface text-light-on-surface border border-light-outline-variant px-2 py-1 rounded-sm">
+                      {myTicket.ticket_code}
+                    </span>
+                  </div>
+                  {myTicket.payment_status === 'paid_upi' && (
+                    <p className="font-mono text-mono-sm text-on-success-container bg-light-surface/80 rounded px-2.5 py-1.5">
+                      ₹{myTicket.amount_paid} paid · Ref: {myTicket.payment_reference}
+                    </p>
+                  )}
+                </div>
+              ) : isNullDeadline ? (
+                <div className="p-3 bg-warning-container rounded font-label text-label-md text-on-warning-container flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>Registration blocked — no deadline was specified by the organizer.</span>
+                </div>
+              ) : isExpired ? (
+                <div className="p-3 bg-light-surface-container rounded font-label text-label-md text-light-on-surface-variant text-center">
+                  Registrations closed (event ended or deadline passed).
+                </div>
+              ) : role === 'student' ? (
+                <div className="space-y-2.5">
+                  {opp.is_paid && opp.fee_amount > 0 && (
+                    <div className="flex items-center justify-between bg-warning-container rounded px-3 py-2 font-label text-label-md text-on-warning-container">
+                      <span className="inline-flex items-center gap-1.5">
+                        <CreditCard className="w-3.5 h-3.5" />
+                        Registration fee
+                      </span>
+                      <span className="font-mono text-mono-sm tabular-nums">₹{opp.fee_amount}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowCheckoutModal(true)}
+                    className="w-full py-2.5 px-4 rounded bg-light-primary text-light-on-primary hover:bg-light-on-primary-container active:scale-[0.98] font-label text-label-lg transition-all flex items-center justify-center gap-2"
+                  >
+                    <TicketIcon className="w-4 h-4" />
+                    <span>
+                      {opp.is_paid ? `Register & pay ₹${opp.fee_amount}` : 'Register for event'}
+                    </span>
+                  </button>
+
+                  {opp.registration_link && (
+                    <a
+                      href={opp.registration_link}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="w-full py-2 px-4 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low text-light-on-surface font-label text-label-md transition-colors flex items-center justify-center gap-1.5"
+                    >
+                      <span>External Google Form</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </div>
+              ) : (
+                <p className="font-body text-body-md text-light-on-surface-variant text-center">
+                  Sign in with a student account to register.
+                </p>
+              )}
+            </section>
+          </aside>
+        </div>
+      </div>
+
       {/* MODAL 1: Executive Summary */}
       {showSummaryModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-100 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100 mb-4">
+        <div
+          className="fixed inset-0 bg-light-inverse-surface/40 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-light-surface border border-light-outline-variant rounded-md max-w-lg w-full p-6 shadow-xl cf-enter">
+            <div className="flex items-center justify-between pb-3 border-b border-light-outline-variant mb-4">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-indigo-600" />
-                <h3 className="text-base font-bold text-gray-900">Executive Summary</h3>
+                <Sparkles className="w-4 h-4 text-light-primary" />
+                <h3 className="font-title text-title-lg text-light-on-surface">
+                  Executive summary
+                </h3>
               </div>
               <button
+                type="button"
                 onClick={() => setShowSummaryModal(false)}
-                className="text-gray-400 hover:text-gray-600 p-1"
+                aria-label="Close summary"
+                className="p-1 rounded text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low"
               >
-                ✕
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             {summaryLoading ? (
-              <div className="py-8 text-center text-xs text-gray-500">Generating structured summary...</div>
+              <div className="py-8 text-center font-body text-body-md text-light-on-surface-variant">
+                Generating structured summary...
+              </div>
             ) : summary ? (
-              <div className="space-y-4 text-xs">
+              <div className="space-y-3.5">
                 <div>
-                  <h4 className="font-bold text-gray-900 mb-1">🎯 Purpose</h4>
-                  <p className="text-gray-700 leading-relaxed bg-gray-50 p-2.5 rounded-lg border border-gray-100">
+                  <h4 className="font-label text-label-md text-light-on-surface-variant mb-1">
+                    Purpose
+                  </h4>
+                  <p className="font-body text-body-md text-light-on-surface bg-light-surface-container-low p-3 rounded border border-light-outline-variant">
                     {summary.purpose}
                   </p>
                 </div>
                 <div>
-                  <h4 className="font-bold text-gray-900 mb-1">🎓 Eligibility Requirements</h4>
-                  <p className="text-gray-700 bg-gray-50 p-2.5 rounded-lg border border-gray-100">
+                  <h4 className="font-label text-label-md text-light-on-surface-variant mb-1">
+                    Eligibility requirements
+                  </h4>
+                  <p className="font-body text-body-md text-light-on-surface bg-light-surface-container-low p-3 rounded border border-light-outline-variant">
                     {summary.eligibility}
                   </p>
                 </div>
                 <div>
-                  <h4 className="font-bold text-gray-900 mb-1">💡 Key Benefits & Mentorship</h4>
-                  <p className="text-gray-700 bg-gray-50 p-2.5 rounded-lg border border-gray-100">
+                  <h4 className="font-label text-label-md text-light-on-surface-variant mb-1">
+                    Key benefits &amp; mentorship
+                  </h4>
+                  <p className="font-body text-body-md text-light-on-surface bg-light-surface-container-low p-3 rounded border border-light-outline-variant">
                     {summary.benefits}
                   </p>
                 </div>
                 <div>
-                  <h4 className="font-bold text-gray-900 mb-1">⚡ Required Skills</h4>
+                  <h4 className="font-label text-label-md text-light-on-surface-variant mb-1.5">
+                    Required skills
+                  </h4>
                   <div className="flex flex-wrap gap-1.5">
                     {summary.required_skills.map((s, i) => (
-                      <span key={i} className="px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded font-medium">
+                      <span
+                        key={i}
+                        className="px-2.5 py-0.5 bg-light-primary-container text-light-on-primary-container rounded-sm font-label text-label-md"
+                      >
                         {s}
                       </span>
                     ))}
                   </div>
                 </div>
                 <div>
-                  <h4 className="font-bold text-gray-900 mb-1">🗓️ Key Deadlines</h4>
-                  <p className="text-gray-600 bg-gray-50 p-2.5 rounded-lg border border-gray-100">
+                  <h4 className="font-label text-label-md text-light-on-surface-variant mb-1">
+                    Key deadlines
+                  </h4>
+                  <p className="font-body text-body-md text-light-on-surface bg-light-surface-container-low p-3 rounded border border-light-outline-variant">
                     {summary.key_deadlines}
                   </p>
                 </div>
               </div>
             ) : null}
 
-            <div className="mt-6 pt-3 border-t border-gray-100 flex justify-end">
+            <div className="mt-6 pt-3 border-t border-light-outline-variant flex justify-end">
               <button
+                type="button"
                 onClick={() => setShowSummaryModal(false)}
-                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold rounded-lg"
+                className="px-4 py-2 bg-light-surface border border-light-outline-variant hover:bg-light-surface-container-low text-light-on-surface font-label text-label-lg rounded"
               >
                 Close
               </button>
@@ -620,57 +774,68 @@ export const OpportunityDetail = () => {
 
       {/* MODAL 2: Apply Modal */}
       {showApplyModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-100 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100 mb-4">
-              <h3 className="text-base font-bold text-gray-900">Apply to {opp.title}</h3>
+        <div
+          className="fixed inset-0 bg-light-inverse-surface/40 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-light-surface border border-light-outline-variant rounded-md max-w-lg w-full p-6 shadow-xl cf-enter">
+            <div className="flex items-center justify-between pb-3 border-b border-light-outline-variant mb-4">
+              <h3 className="font-title text-title-lg text-light-on-surface">
+                Apply to {opp.title}
+              </h3>
               <button
+                type="button"
                 onClick={() => setShowApplyModal(false)}
-                className="text-gray-400 hover:text-gray-600 p-1"
+                aria-label="Close application modal"
+                className="p-1 rounded text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low"
               >
-                ✕
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             {applyError && (
-              <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+              <div className="mb-4 p-3 rounded bg-light-error-container font-label text-label-md text-light-on-error-container">
                 {applyError}
               </div>
             )}
 
             <form onSubmit={handleApplySubmit} className="space-y-4">
-              <div className="p-3 bg-indigo-50/70 border border-indigo-100 rounded-xl text-xs text-indigo-900">
-                <span className="font-bold block mb-1">Profile Resume Auto-Attached</span>
-                Your skills, projects, and contact info will be shared directly with {opp.organizer_name}.
+              <div className="p-3 bg-light-surface-container-low border border-light-outline-variant rounded font-body text-body-md text-light-on-surface-variant">
+                <strong className="text-light-on-surface block mb-0.5">
+                  Profile &amp; resume auto-attached
+                </strong>
+                Your verified skills, projects, and contact info will be shared directly with{' '}
+                {opp.organizer_name}.
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  Cover Note / Pitch (Optional)
-                </label>
+              <label className="flex flex-col gap-1.5">
+                <span className="font-label text-label-md text-light-on-surface">
+                  Short note / pitch (optional)
+                </span>
                 <textarea
                   rows={4}
                   value={applyNote}
                   onChange={(e) => setApplyNote(e.target.value)}
-                  placeholder="Explain why you are excited for this opportunity and what relevant work you bring..."
-                  className="w-full text-xs p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  placeholder="Highlight a relevant project or motivation..."
+                  className="w-full p-3 rounded border border-light-outline-variant bg-light-surface text-body-md text-light-on-surface focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-brand-indigo"
                 />
-              </div>
+              </label>
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex justify-end gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowApplyModal(false)}
-                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold rounded-lg"
+                  className="px-4 py-2 bg-light-surface border border-light-outline-variant hover:bg-light-surface-container-low text-light-on-surface font-label text-label-lg rounded"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submittingApply}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 disabled:opacity-50"
+                  className="px-4 py-2 bg-light-primary hover:bg-light-on-primary-container text-light-on-primary font-label text-label-lg rounded disabled:opacity-50"
                 >
-                  {submittingApply ? 'Submitting...' : 'Confirm & Apply'}
+                  {submittingApply ? 'Submitting...' : 'Submit application'}
                 </button>
               </div>
             </form>
@@ -678,7 +843,7 @@ export const OpportunityDetail = () => {
         </div>
       )}
 
-      {/* MODAL: Event Checkout (Hybrid: in-app pay + external link) */}
+      {/* MODAL 3: Event Checkout */}
       {showCheckoutModal && opp && (
         <EventCheckoutModal
           opp={opp}

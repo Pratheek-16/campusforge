@@ -3,24 +3,30 @@ import { FolderOpen } from 'lucide-react';
 
 export const EmptyState = ({
   icon: Icon = FolderOpen,
-  title = "No items found",
-  description = "There are no entries available to display at this time.",
+  title = 'No items found',
+  description = 'There are no entries available to display at this time.',
   actionLabel,
-  onAction
+  actionText,
+  onAction,
 }) => {
+  const ctaLabel = actionLabel || actionText;
+
   return (
-    <div className="flex flex-col items-center justify-center py-12 px-4 text-center bg-white rounded-xl border border-dashed border-gray-300 my-4 shadow-sm">
-      <div className="p-3 bg-gray-50 rounded-full text-gray-400 mb-3">
-        <Icon className="w-8 h-8" />
+    <div className="bg-light-surface border border-light-outline-variant rounded-md p-10 text-center flex flex-col items-center justify-center gap-3 my-2">
+      <div className="w-11 h-11 rounded bg-light-surface-container flex items-center justify-center text-light-on-surface-variant">
+        <Icon className="w-5 h-5" />
       </div>
-      <h3 className="text-base font-semibold text-gray-900 mb-1">{title}</h3>
-      <p className="text-sm text-gray-500 max-w-sm mb-4">{description}</p>
-      {actionLabel && onAction && (
+      <div className="space-y-1 max-w-md">
+        <h3 className="font-title text-title-lg text-light-on-surface">{title}</h3>
+        <p className="font-body text-body-md text-light-on-surface-variant text-pretty">{description}</p>
+      </div>
+      {ctaLabel && onAction && (
         <button
+          type="button"
           onClick={onAction}
-          className="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+          className="mt-1 inline-flex items-center gap-2 px-4 py-2 rounded bg-light-primary text-light-on-primary hover:bg-light-on-primary-container active:scale-[0.98] font-label text-label-lg transition-all duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-indigo"
         >
-          {actionLabel}
+          {ctaLabel}
         </button>
       )}
     </div>
