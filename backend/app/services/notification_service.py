@@ -43,11 +43,12 @@ def create_notification(
     message: str,
     link: Optional[str] = None,
     send_email: bool = True,
+    email_body: Optional[str] = None,
 ) -> Notification:
     """Persist an in-app notification and optionally send an email reminder."""
     email_sent = False
     if send_email and user.email:
-        email_sent = send_email_reminder(user.email, title, message)
+        email_sent = send_email_reminder(user.email, title, email_body or message)
 
     notif = Notification(
         user_id=user.id,

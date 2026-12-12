@@ -130,8 +130,8 @@ def register_for_event(
                     status_code=409,
                     detail="This UPI UTR reference has already been used for another registration"
                 )
-            reg_status = "pending_verification"
-            payment_status = "pending_upi_verification"
+            reg_status = "confirmed"
+            payment_status = "paid_upi"
             amount_paid = fee
             payment_ref = raw_utr
 
@@ -206,6 +206,51 @@ def register_for_event(
     session.add(reg)
     session.commit()
     session.refresh(reg)
+
+    # Notify student (in-app + email ticket confirmation)
+    payment_summary = (
+        f"Paid ₹{reg.amount_paid} (UTR: {reg.payment_reference})"
+        if reg.payment_status == "paid_upi"
+        else ("Free entry" if reg.payment_status == "free" else reg.payment_status.replace("_", " "))
+    )
+    event_time = opp.start_at.strftime("%b %d, %Y %I:%M %p UTC") if opp.start_at else "TBA"
+    ticket_email_body = (
+        f"Hi {current_user.name},\n\n"
+        f"Your registration for '{opp.title}' is confirmed!\n\n"
+        f"Ticket Code: {reg.ticket_code}\n"
+        f"Event: {opp.title}\n"
+        f"Date & Time: {event_time}\n"
+        f"Venue: {opp.venue or 'Online / TBA'}\n"
+        f"Payment: {payment_summary}\n"
+        f"Status: {reg.status.title()}\n\n"
+        f"Keep your ticket code {reg.ticket_code} ready for check-in."
+    )
+    create_notification(
+        session=session,
+        user=current_user,
+        notif_type="registration_confirmed",
+        title=f"Registered: {opp.title}",
+        message=f"Ticket {reg.ticket_code} confirmed ({payment_summary}).",
+        link=f"/opportunities/{opp.id}",
+        send_email=True,
+        email_body=ticket_email_body,
+    )
+
+    # Notify event host / ambassador / coordinator
+    if opp.posted_by and opp.posted_by != current_user.id:
+        host_user = session.get(User, opp.posted_by)
+        if host_user:
+            host_link = "/staff" if host_user.role in ("ambassador", "coordinator") else "/organizer"
+            create_notification(
+                session=session,
+                user=host_user,
+                notif_type="new_registration",
+                title=f"New registration: {opp.title}",
+                message=f"{current_user.name} registered for '{opp.title}' (Ticket: {reg.ticket_code} · {payment_summary}).",
+                link=host_link,
+                send_email=False,
+            )
+
     return _format_registration(reg, opp)
 
 

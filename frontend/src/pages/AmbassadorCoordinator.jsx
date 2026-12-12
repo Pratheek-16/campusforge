@@ -933,7 +933,7 @@ export const AmbassadorCoordinator = () => {
                                 a.payment_status === 'paid_upi') && (
                                 <IndianRupee className="w-3 h-3" />
                               )}
-                              {a.payment_status?.replace('_', ' ')}
+                              {a.payment_status?.replace(/_/g, ' ')}
                             </span>
                           </td>
                           <td className="py-2.5 font-mono text-mono-sm text-light-on-surface-variant">
