@@ -57,7 +57,7 @@ export const AppShell = ({ children }) => {
   const [cmdOpen, setCmdOpen] = useState(false);
 
   const [notifications, setNotifications] = useState([]);
-  const [notifRead, setNotifRead] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   const demoRef = useRef(null);
   const notifRef = useRef(null);
@@ -100,42 +100,44 @@ export const AppShell = ({ children }) => {
     return () => document.removeEventListener('mousedown', onClickOutside);
   }, []);
 
-  // Fetch real notifications (upcoming deadlines + pending team actions) for students
+  // Fetch persistent in-app notifications (application updates, payment verification, team invites, deadlines)
   useEffect(() => {
-    if (role !== 'student') {
+    if (!user) {
       setNotifications([]);
+      setUnreadCount(0);
       return;
     }
     let cancelled = false;
     api
-      .getDashboard()
+      .getNotifications()
       .then((data) => {
         if (cancelled || !data) return;
-        const items = [];
-        (data.pending_actions || []).forEach((act) => {
-          items.push({
-            id: `act-${act.request_id}`,
-            title: `${act.type === 'invite' ? 'Team invite' : 'Join request'}: ${act.team_name}`,
-            meta: `${act.user_name} · Pending response`,
-            to: '/dashboard',
-          });
-        });
-        (data.upcoming_deadlines || []).slice(0, 4).forEach((dl, idx) => {
-          items.push({
-            id: `dl-${idx}`,
-            title: dl.title,
-            meta: `Due ${new Date(dl.deadline).toLocaleDateString()} · ${dl.category || dl.type}`,
-            to: dl.opportunity_id ? `/opportunities/${dl.opportunity_id}` : '/dashboard',
-          });
-        });
-        setNotifications(items);
-        setNotifRead(false);
+        setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
+        setUnreadCount(typeof data.unread_count === 'number' ? data.unread_count : 0);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [role, user?.id]);
+  }, [user?.id, location.pathname]);
+
+  const handleMarkOneRead = async (notif) => {
+    setNotifOpen(false);
+    if (notif.is_read) return;
+    setNotifications((prev) => prev.map((n) => (n.id === notif.id ? { ...n, is_read: true } : n)));
+    setUnreadCount((prev) => Math.max(0, prev - 1));
+    try {
+      await api.markNotificationRead(notif.id);
+    } catch (_) {}
+  };
+
+  const handleMarkAllRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    setUnreadCount(0);
+    try {
+      await api.markAllNotificationsRead();
+    } catch (_) {}
+  };
 
   const handleDemoSwitch = async (demo) => {
     setDemoMenuOpen(false);
@@ -317,7 +319,6 @@ export const AppShell = ({ children }) => {
   );
 
   const pageTitle = getPageTitle(location.pathname, role);
-  const unreadCount = notifRead ? 0 : notifications.length;
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-light-background text-light-on-background">
@@ -442,7 +443,7 @@ export const AppShell = ({ children }) => {
             </div>
 
             {/* Notifications Popover */}
-            {role === 'student' && (
+            {user && (
               <div className="relative" ref={notifRef}>
                 <button
                   type="button"
@@ -457,50 +458,62 @@ export const AppShell = ({ children }) => {
                   <Bell className="w-4 h-4" />
                   {unreadCount > 0 && (
                     <span
-                      className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-brand-indigo"
+                      className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-brand-indigo text-white font-mono text-[10px] leading-4 text-center"
                       aria-hidden="true"
-                    />
+                    >
+                      {unreadCount > 9 ? '9+' : unreadCount}
+                    </span>
                   )}
                 </button>
 
                 {notifOpen && (
-                  <div className="absolute right-0 mt-2 w-80 bg-light-surface border border-light-outline-variant rounded-md shadow-lg z-30 overflow-hidden cf-enter">
+                  <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-light-surface border border-light-outline-variant rounded-md shadow-lg z-30 overflow-hidden cf-enter">
                     <div className="px-4 py-3 border-b border-light-outline-variant flex items-center justify-between">
                       <span className="font-title text-title-md text-light-on-surface">
                         Notifications
                       </span>
-                      {notifications.length > 0 && !notifRead && (
+                      {unreadCount > 0 && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setNotifRead(true);
-                            setNotifOpen(false);
-                          }}
+                          onClick={handleMarkAllRead}
                           className="font-label text-label-md text-light-primary hover:underline"
                         >
                           Mark all read
                         </button>
                       )}
                     </div>
-                    <div className="divide-y divide-light-outline-variant max-h-72 overflow-y-auto">
+                    <div className="divide-y divide-light-outline-variant max-h-80 overflow-y-auto">
                       {notifications.length === 0 ? (
                         <div className="px-4 py-6 text-center font-body text-body-md text-light-on-surface-variant">
-                          No urgent deadlines or team invitations right now.
+                          You&apos;re all caught up — no notifications yet.
                         </div>
                       ) : (
                         notifications.map((n) => (
                           <Link
                             key={n.id}
-                            to={n.to}
-                            onClick={() => setNotifOpen(false)}
-                            className="block px-4 py-3 hover:bg-light-surface-container-low transition-colors duration-state-change"
+                            to={n.link || '/dashboard'}
+                            onClick={() => handleMarkOneRead(n)}
+                            className={`block px-4 py-3 hover:bg-light-surface-container-low transition-colors duration-state-change ${
+                              !n.is_read ? 'bg-light-primary-container/30' : ''
+                            }`}
                           >
-                            <p className="font-label text-label-lg text-light-on-surface truncate">
-                              {n.title}
-                            </p>
-                            <p className="font-label text-label-md text-light-on-surface-variant mt-0.5 truncate">
-                              {n.meta}
-                            </p>
+                            <div className="flex items-start gap-2">
+                              {!n.is_read && (
+                                <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-brand-indigo shrink-0" />
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <p className="font-label text-label-lg text-light-on-surface truncate">
+                                  {n.title}
+                                </p>
+                                <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5 line-clamp-2">
+                                  {n.message}
+                                </p>
+                                <p className="font-mono text-[11px] text-light-on-surface-variant/80 mt-1">
+                                  {new Date(n.created_at).toLocaleString()}
+                                  {n.email_sent ? ' · Email sent' : ''}
+                                </p>
+                              </div>
+                            </div>
                           </Link>
                         ))
                       )}

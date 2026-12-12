@@ -173,3 +173,17 @@ class Task(SQLModel, table=True):
     status: str = Field(default="todo")        # todo, in_progress, blocked, done
     created_by: int = Field(foreign_key="users.id")
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class Notification(SQLModel, table=True):
+    __tablename__ = "notifications"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    type: str = Field(default="general", index=True)  # application_status, payment_verification, team_invite, deadline_reminder, general
+    title: str
+    message: str
+    link: Optional[str] = None
+    is_read: bool = Field(default=False, index=True)
+    email_sent: bool = Field(default=False)
+    created_at: datetime = Field(default_factory=utc_now)

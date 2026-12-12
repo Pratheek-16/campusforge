@@ -240,10 +240,12 @@ def update_opportunity(
     # Ownership checks
     if current_user.role == "organizer" and opp.posted_by != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only edit your own listings")
-    if current_user.role == "ambassador" and opp.college != current_user.college:
+    if current_user.role == "ambassador" and opp.posted_by != current_user.id and (
+        not current_user.college or opp.college != current_user.college
+    ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only edit opportunities for your college")
     if current_user.role == "coordinator":
-        if opp.section != current_user.section:
+        if opp.posted_by != current_user.id and (not current_user.section or opp.section != current_user.section):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only edit opportunities for your section")
         # Coordinator has limited fields permission (description, links, dates)
         if data.category and data.category != opp.category:
@@ -300,9 +302,13 @@ def delete_opportunity(
     # Ownership checks
     if current_user.role == "organizer" and opp.posted_by != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only delete your own listings")
-    if current_user.role == "ambassador" and opp.college != current_user.college and opp.posted_by != current_user.id:
+    if current_user.role == "ambassador" and opp.posted_by != current_user.id and (
+        not current_user.college or opp.college != current_user.college
+    ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only delete opportunities for your college")
-    if current_user.role == "coordinator" and opp.section != current_user.section and opp.posted_by != current_user.id:
+    if current_user.role == "coordinator" and opp.posted_by != current_user.id and (
+        not current_user.section or opp.section != current_user.section
+    ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only delete opportunities for your section")
 
     session.delete(opp)

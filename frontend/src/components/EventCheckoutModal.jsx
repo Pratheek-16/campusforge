@@ -81,9 +81,15 @@ const DigitalTicket = ({ registration, onClose }) => {
         <CheckCircle2 className="w-6 h-6 text-success" />
       </div>
       <div>
-        <h3 className="font-headline text-headline-md text-light-on-surface">Registration confirmed</h3>
+        <h3 className="font-headline text-headline-md text-light-on-surface">
+          {registration.status === 'pending_verification'
+            ? 'Registration submitted (pending payment check)'
+            : 'Registration confirmed'}
+        </h3>
         <p className="font-body text-body-md text-light-on-surface-variant mt-0.5">
-          Your digital event pass has been issued.
+          {registration.status === 'pending_verification'
+            ? 'Your UTR has been recorded. Your pass will be verified by the organizer.'
+            : 'Your digital event pass has been issued.'}
         </p>
       </div>
 
@@ -146,6 +152,16 @@ const DigitalTicket = ({ registration, onClose }) => {
               ₹{registration.amount_paid} paid
             </span>
           )}
+          {registration.payment_status === 'pending_upi_verification' && (
+            <span className="bg-warning-container text-on-warning-container px-2 py-0.5 rounded-sm font-mono text-mono-sm">
+              ₹{registration.amount_paid} pending verify
+            </span>
+          )}
+          {registration.payment_status === 'external_form_pending' && (
+            <span className="bg-warning-container text-on-warning-container px-2 py-0.5 rounded-sm">
+              Form pending verify
+            </span>
+          )}
           {registration.payment_status === 'paid_demo' && (
             <span className="bg-warning-container text-on-warning-container px-2 py-0.5 rounded-sm">
               Demo pay
@@ -185,6 +201,7 @@ export const EventCheckoutModal = ({ opp, currentUser, onClose, onSuccess }) => 
   const regType = opp.registration_type || 'both';
   const showNative = regType === 'native' || regType === 'both';
   const showExternal = (regType === 'external_link' || regType === 'both') && hasExternalLink;
+  const allowDemoPay = import.meta.env.VITE_ALLOW_DEMO_PAY === 'true';
 
   const [step, setStep] = useState('choose');
   const [payMode, setPayMode] = useState(isPaid ? 'upi_utr' : 'free');
@@ -356,32 +373,34 @@ export const EventCheckoutModal = ({ opp, currentUser, onClose, onSuccess }) => 
 
               <UPIQRCode upiId={opp.host_upi_id} amount={opp.fee_amount} eventTitle={opp.title} />
 
-              <div className="grid grid-cols-2 gap-1 p-1 rounded bg-light-surface-container border border-light-outline-variant">
-                <button
-                  type="button"
-                  onClick={() => setPayMode('upi_utr')}
-                  className={`py-1.5 rounded-sm font-label text-label-md flex items-center justify-center gap-1.5 transition-colors ${
-                    payMode === 'upi_utr'
-                      ? 'bg-light-surface text-light-on-surface border border-light-outline-variant'
-                      : 'text-light-on-surface-variant hover:text-light-on-surface'
-                  }`}
-                >
-                  <Smartphone className="w-3.5 h-3.5" />
-                  Enter UTR number
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPayMode('demo_instant')}
-                  className={`py-1.5 rounded-sm font-label text-label-md flex items-center justify-center gap-1.5 transition-colors ${
-                    payMode === 'demo_instant'
-                      ? 'bg-light-surface text-light-on-surface border border-light-outline-variant'
-                      : 'text-light-on-surface-variant hover:text-light-on-surface'
-                  }`}
-                >
-                  <Zap className="w-3.5 h-3.5" />
-                  Demo pay
-                </button>
-              </div>
+              {allowDemoPay && (
+                <div className="grid grid-cols-2 gap-1 p-1 rounded bg-light-surface-container border border-light-outline-variant">
+                  <button
+                    type="button"
+                    onClick={() => setPayMode('upi_utr')}
+                    className={`py-1.5 rounded-sm font-label text-label-md flex items-center justify-center gap-1.5 transition-colors ${
+                      payMode === 'upi_utr'
+                        ? 'bg-light-surface text-light-on-surface border border-light-outline-variant'
+                        : 'text-light-on-surface-variant hover:text-light-on-surface'
+                    }`}
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    Enter UTR number
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPayMode('demo_instant')}
+                    className={`py-1.5 rounded-sm font-label text-label-md flex items-center justify-center gap-1.5 transition-colors ${
+                      payMode === 'demo_instant'
+                        ? 'bg-light-surface text-light-on-surface border border-light-outline-variant'
+                        : 'text-light-on-surface-variant hover:text-light-on-surface'
+                    }`}
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    Demo pay
+                  </button>
+                </div>
+              )}
 
               {payMode === 'upi_utr' && (
                 <div className="space-y-3">
@@ -415,10 +434,10 @@ export const EventCheckoutModal = ({ opp, currentUser, onClose, onSuccess }) => 
                   <button
                     type="button"
                     onClick={() => handleNativeRegister('upi_utr')}
-                    disabled={submitting || utrRef.trim().length < 6}
+                    disabled={submitting || !/^[A-Za-z0-9]{12,22}$/.test(utrRef.trim())}
                     className="w-full py-2.5 bg-light-primary hover:bg-light-on-primary-container text-light-on-primary font-label text-label-lg rounded transition-colors disabled:opacity-50"
                   >
-                    {submitting ? 'Confirming...' : `Confirm ₹${opp.fee_amount} payment & register`}
+                    {submitting ? 'Submitting...' : `Submit ₹${opp.fee_amount} UTR & register`}
                   </button>
                 </div>
               )}

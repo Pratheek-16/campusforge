@@ -18,6 +18,12 @@ class Settings:
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./campusforge.db")
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    ALLOW_DEMO_PAYMENTS: bool = os.getenv("ALLOW_DEMO_PAYMENTS", "false").lower() == "true"
+    SMTP_HOST: str = os.getenv("SMTP_HOST", "")
+    SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))
+    SMTP_USER: str = os.getenv("SMTP_USER", "")
+    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
+    SMTP_FROM: str = os.getenv("SMTP_FROM", os.getenv("SMTP_USER", "noreply@campusforge.app"))
     UPLOAD_DIR: str = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "uploads")
 
 settings = Settings()

@@ -15,6 +15,7 @@ from app.schemas import (
 from app.dependencies import get_current_user, require_role
 from app.services.status_engine import compute_opportunity_status, is_opportunity_open_for_apply
 from app.services.skill_matcher import normalize_skill, normalize_skill_set
+from app.services.notification_service import create_notification
 from app.routers.opportunities import format_opportunity_response
 
 router = APIRouter(tags=["Applications & Participation"])
@@ -120,6 +121,17 @@ def register_for_event(
     opp = session.get(Opportunity, id)
     if not opp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Opportunity not found")
+    if getattr(opp, "is_paid", False) and getattr(opp, "fee_amount", 0.0) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Paid events must be registered through /api/events/{id}/register"
+        )
+
+    if getattr(opp, "is_paid", False) and getattr(opp, "fee_amount", 0.0) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Paid events must be registered through the event checkout endpoint"
+        )
 
     existing = session.exec(
         select(Participation).where(
@@ -218,20 +230,38 @@ def update_application_status(
     if not opp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Associated opportunity not found")
 
-    # Organizer can only update applications for their own listings
+    # Ownership / scope checks
     if current_user.role == "organizer" and opp.posted_by != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You are not authorized to update applications for another organizer's listing"
         )
+    if current_user.role == "ambassador":
+        same_college = bool(current_user.college and opp.college and opp.college == current_user.college)
+        if opp.posted_by != current_user.id and not same_college:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not authorized to update applications outside your college"
+            )
 
     app.status = new_status
     session.add(app)
     session.commit()
     session.refresh(app)
 
-    # Fetch applicant details
+    # Fetch applicant details and notify student
     student = session.get(User, app.user_id)
+    if student:
+        pretty_status = new_status.replace("_", " ").title()
+        create_notification(
+            session=session,
+            user=student,
+            notif_type="application_status",
+            title=f"Application {pretty_status}: {opp.title}",
+            message=f"Your application for '{opp.title}' has been updated to {pretty_status}.",
+            link=f"/opportunities/{opp.id}",
+            send_email=True,
+        )
     profile = session.exec(
         select(StudentProfile).where(StudentProfile.user_id == app.user_id)
     ).first()

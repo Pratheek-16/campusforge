@@ -11,6 +11,9 @@ Strategy:
 
 import re
 import json
+import zipfile
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 from pypdf import PdfReader
 from io import BytesIO
@@ -68,6 +71,11 @@ TECH_SKILLS = [
     "Selenium", "Playwright", "Cypress", "Jest", "Pytest", "JUnit",
     "Postman", "Swagger", "OpenAPI", "RabbitMQ", "Redis Pub/Sub",
     "Stripe", "Razorpay", "Twilio", "SendGrid", "Cloudinary",
+    "SQL", "NoSQL", "HTML5", "CSS3", "Vite", "Redux", "Zustand",
+    "Prisma", "Drizzle", "Socket.IO", "WebRTC", "Streamlit", "Gradio",
+    "OpenAI", "Gemini", "Claude", "Prompt Engineering", "System Design",
+    "Unit Testing", "Data Structures & Algorithms", "Object-Oriented Programming",
+    "Database Management", "Operating Systems", "Computer Networks", "UI/UX Design",
 ]
 
 NON_TECH_SKILLS = [
@@ -110,6 +118,9 @@ SKILL_ALIASES = {
     "pub sub": "Redis Pub/Sub", "pub/sub": "Redis Pub/Sub",
     "postman api": "Postman", "rest api": "REST APIs", "restful": "REST APIs",
     "graphql api": "GraphQL", "api development": "REST APIs",
+    "html5": "HTML", "css3": "CSS", "tailwindcss": "Tailwind CSS",
+    "powerbi": "Power BI", "scikit-learn": "Scikit-Learn",
+    "huggingface": "Hugging Face", "chatgpt": "OpenAI", "gemini api": "Gemini",
 }
 
 # All skills in one flat lookup set (lowercase → canonical)
@@ -133,6 +144,31 @@ def extract_text_from_pdf(file_bytes: bytes) -> str:
     return "\n".join(parts).strip()
 
 def extract_text_from_docx_or_txt(file_bytes: bytes, filename: str) -> str:
+    ext = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
+    if ext == "docx":
+        try:
+            with zipfile.ZipFile(BytesIO(file_bytes)) as zf:
+                parts: List[str] = []
+                xml_names = [
+                    n for n in zf.namelist()
+                    if n.startswith("word/") and n.endswith(".xml")
+                    and ("document" in n or "header" in n or "footer" in n)
+                ]
+                for name in sorted(xml_names):
+                    xml_bytes = zf.read(name)
+                    root = ET.fromstring(xml_bytes)
+                    for elem in root.iter():
+                        tag = elem.tag.rsplit("}", 1)[-1]
+                        if tag == "p":
+                            texts = [
+                                t.text for t in elem.iter()
+                                if t.tag.rsplit("}", 1)[-1] == "t" and t.text
+                            ]
+                            if texts:
+                                parts.append("".join(texts))
+                return "\n".join(parts).strip()
+        except Exception:
+            return ""
     try:
         return file_bytes.decode("utf-8", errors="ignore")
     except Exception:
@@ -145,21 +181,50 @@ def extract_text_from_docx_or_txt(file_bytes: bytes, filename: str) -> str:
 def _normalize_whitespace(text: str) -> str:
     return re.sub(r"[ \t]+", " ", text)
 
+def _canonicalize_skills(skills: List[str]) -> List[str]:
+    """Deduplicate and map skill aliases to canonical names."""
+    seen = {}
+    for s in skills:
+        if not isinstance(s, str):
+            continue
+        cleaned = s.strip()
+        if not cleaned:
+            continue
+        canonical = _SKILL_LOOKUP.get(cleaned.lower(), cleaned)
+        seen[canonical.lower()] = canonical
+    return sorted(seen.values())
+
+
 def _find_skills_in_text(text: str) -> Dict[str, List[str]]:
-    """Scan text for all tech and non-tech skills. Returns {tech:[], nontech:[]}."""
+    """Scan text for all tech and non-tech skills with boundary-aware matching. Returns {tech:[], nontech:[]}."""
     lower = text.lower()
     tech_found = set()
     nontech_found = set()
 
-    # Direct lookup (word-boundary aware)
     for key, canonical in _SKILL_LOOKUP.items():
-        # Try word boundary match for short keys, substring for longer ones
-        pattern = r"(?<![a-z])" + re.escape(key) + r"(?![a-z])"
-        if re.search(pattern, lower):
-            if canonical in NON_TECH_SKILLS:
-                nontech_found.add(canonical)
-            else:
-                tech_found.add(canonical)
+        if key == "go":
+            # Avoid matching English verb "go"; require uppercase/Titlecase Go
+            if not re.search(r"(?<![A-Za-z])Go(?![A-Za-z0-9])", text):
+                continue
+        elif key == "c":
+            # Avoid matching C++ / C# as C unless C itself appears standalone
+            if not re.search(r"(?<![A-Za-z0-9_])c(?![A-Za-z0-9_+#.])", lower):
+                continue
+        elif key == "r":
+            if not re.search(r"(?<![A-Za-z0-9_])r(?![A-Za-z0-9_.&])", lower):
+                continue
+        elif key in ("c++", "c#"):
+            if not re.search(r"(?<![a-z0-9_])" + re.escape(key) + r"(?![a-z0-9_])", lower):
+                continue
+        else:
+            pattern = r"(?<![a-z0-9])" + re.escape(key) + r"(?![a-z0-9])"
+            if not re.search(pattern, lower):
+                continue
+
+        if canonical in NON_TECH_SKILLS:
+            nontech_found.add(canonical)
+        else:
+            tech_found.add(canonical)
 
     return {
         "tech": sorted(list(tech_found)),
@@ -169,23 +234,25 @@ def _find_skills_in_text(text: str) -> Dict[str, List[str]]:
 def _extract_name(text: str, lines: List[str]) -> Optional[str]:
     """
     Heuristic: name is usually one of the first non-empty lines,
-    title case or all caps, 2-4 words, no special chars.
+    title case or all caps, 2-4 words, no special chars or header/location words.
     """
     skip_words = {
         "resume", "curriculum", "vitae", "cv", "profile", "objective",
         "summary", "contact", "information", "skills", "education",
-        "experience", "projects", "certifications", "achievements"
+        "experience", "projects", "certifications", "achievements",
+        "portfolio", "software", "developer", "engineer", "student",
+        "india", "bengaluru", "bangalore", "hyderabad", "chennai", "mumbai", "delhi"
     }
-    skip_pattern = re.compile(r"@|linkedin|github|phone|mobile|\d{5,}|http|www\.|•|·")
+    skip_pattern = re.compile(r"@|linkedin|github|phone|mobile|\d{4,}|http|www\.|•|·|,|\||/")
 
     non_empty = [l.strip() for l in lines if l.strip()]
     for line in non_empty[:10]:
         if skip_pattern.search(line.lower()):
             continue
-        if line.lower().strip() in skip_words:
-            continue
         words = line.split()
-        if 2 <= len(words) <= 5 and all(re.match(r"^[A-Za-z.\-']+$", w) for w in words):
+        if any(w.lower().strip(".") in skip_words for w in words):
+            continue
+        if 2 <= len(words) <= 4 and all(re.match(r"^[A-Za-z.\-']+$", w) for w in words):
             return line.title()
     return None
 
@@ -194,8 +261,15 @@ def _extract_email(text: str) -> Optional[str]:
     return match.group(0) if match else None
 
 def _extract_phone(text: str) -> Optional[str]:
-    match = re.search(r"(?:\+91[-.\s]?)?[6-9]\d{4}[-.\s]?\d{5}", text)
-    return match.group(0).strip() if match else None
+    patterns = [
+        r"(?:\+91[-.\s]?)?[6-9]\d{4}[-.\s]?\d{5}",
+        r"\+\d{1,3}[-.\s]?(?:\(?\d{2,4}\)?[-.\s]?){2,3}\d{3,4}",
+    ]
+    for pat in patterns:
+        match = re.search(pat, text)
+        if match:
+            return match.group(0).strip()
+    return None
 
 def _extract_college(text: str, lines: List[str]) -> Optional[str]:
     """Look for college/university/institute name."""
@@ -258,13 +332,18 @@ def _extract_department(text: str) -> Optional[str]:
 def _extract_year_and_graduation(text: str) -> Dict:
     result = {}
     lower = text.lower()
-    # CGPA / GPA
-    m = re.search(r"(?:cgpa|gpa|cpi)[^\d]*([0-9]+\.[0-9]+)", lower)
+    # CGPA / GPA (validate realistic scale <= 10.0)
+    m = re.search(r"(?:cgpa|gpa|cpi)\s*[:\-]?\s*([0-9]+\.[0-9]+)(?:\s*/\s*(?:10|4)(?:\.0)?)?", lower)
     if m:
-        result["gpa"] = m.group(1)
+        try:
+            gpa_val = float(m.group(1))
+            if 0.0 < gpa_val <= 10.0:
+                result["gpa"] = m.group(1)
+        except ValueError:
+            pass
 
     # Graduation year — look for year ranges like 2022-2026 or standalone 2026
-    m = re.search(r"20(2[0-9])\s*[-–]\s*20(2[0-9])", text)
+    m = re.search(r"20(2[0-9])\s*[-–]\s*20(2[0-9]|30)", text)
     if m:
         result["graduation_year"] = f"20{m.group(2)}"
     else:
@@ -279,6 +358,16 @@ def _extract_year_and_graduation(text: str) -> Dict:
         y = re.search(r"[1-4]", yr_text)
         if y:
             result["current_year"] = int(y.group(0))
+    elif "graduation_year" in result:
+        # Infer current academic year (1..4) from expected graduation year
+        try:
+            grad_yr = int(result["graduation_year"])
+            now_yr = datetime.now(timezone.utc).year
+            inferred = 4 - (grad_yr - now_yr)
+            if 1 <= inferred <= 4:
+                result["current_year"] = inferred
+        except ValueError:
+            pass
 
     return result
 
@@ -396,16 +485,19 @@ def _extract_experience(text: str) -> List[Dict]:
 def _extract_certifications(text: str) -> List[str]:
     """Look for certification/course mentions."""
     certs = []
+    seen = set()
     cert_section = re.search(
-        r"(?:certification|certificate|course|mooc|credential)(.*?)(?:project|skill|experience|education|achievement|\Z)",
+        r"(?:certification|certificate|course|mooc|credential)s?\s*[:\n](.*?)(?:\n(?:project|skill|experience|education|achievement)\b|\Z)",
         text,
         re.IGNORECASE | re.DOTALL
     )
     if cert_section:
-        lines = [l.strip() for l in cert_section.group(1).split("\n") if l.strip() and len(l.strip()) > 5]
-        for line in lines[:6]:
-            if len(line) < 100:
-                certs.append(line)
+        lines = [l.strip() for l in cert_section.group(1).split("\n") if l.strip()]
+        for raw_line in lines[:8]:
+            cleaned = re.sub(r"^(?:[-•*▪◦]|\d+[.)])\s*", "", raw_line).strip()
+            if 5 < len(cleaned) < 110 and cleaned.lower() not in seen:
+                seen.add(cleaned.lower())
+                certs.append(cleaned)
     return certs
 
 def _extract_linkedin_github(text: str) -> Dict:
@@ -416,6 +508,9 @@ def _extract_linkedin_github(text: str) -> Dict:
     github = re.search(r"github\.com/([a-zA-Z0-9\-_]+)", text, re.IGNORECASE)
     if github:
         result["github"] = f"https://github.com/{github.group(1)}"
+    leetcode = re.search(r"leetcode\.com/(?:u/)?([a-zA-Z0-9\-_]+)", text, re.IGNORECASE)
+    if leetcode:
+        result["leetcode"] = f"https://leetcode.com/u/{leetcode.group(1)}"
     return result
 
 
@@ -516,10 +611,12 @@ def analyze_resume_text(text: str, gemini_api_key: str = "") -> Dict[str, Any]:
     try:
         import google.generativeai as genai
         genai.configure(api_key=gemini_api_key)
-        model = genai.GenerativeModel("gemini-1.5-flash")
-
-        prompt = GEMINI_PROMPT.format(text=text[:4000])
-        response = model.generate_content(prompt)
+        try:
+            model = genai.GenerativeModel("gemini-2.0-flash")
+            response = model.generate_content(GEMINI_PROMPT.format(text=text[:6000]))
+        except Exception:
+            model = genai.GenerativeModel("gemini-1.5-flash")
+            response = model.generate_content(GEMINI_PROMPT.format(text=text[:6000]))
         raw = response.text.strip()
 
         # Strip markdown code block if present
@@ -556,15 +653,11 @@ def analyze_resume_text(text: str, gemini_api_key: str = "") -> Dict[str, Any]:
             edu["department"] = ai["department"]
         result["suggested_education"] = edu
 
-        # Skills — union of deterministic + AI
+        # Skills — union of deterministic + AI, canonicalized & deduplicated
         ai_tech = [s for s in (ai.get("tech_skills") or []) if isinstance(s, str)]
         ai_nontech = [s for s in (ai.get("nontech_skills") or []) if isinstance(s, str)]
-        result["suggested_skills"] = sorted(list(
-            set(result["suggested_skills"]) | set(ai_tech)
-        ))
-        result["suggested_nontech_skills"] = sorted(list(
-            set(result["suggested_nontech_skills"]) | set(ai_nontech)
-        ))
+        result["suggested_skills"] = _canonicalize_skills(result["suggested_skills"] + ai_tech)
+        result["suggested_nontech_skills"] = _canonicalize_skills(result["suggested_nontech_skills"] + ai_nontech)
 
         # Projects — prefer AI's (usually better)
         if ai.get("projects"):

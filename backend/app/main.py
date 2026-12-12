@@ -15,7 +15,8 @@ from app.routers import (
     dashboard,
     staff,
     p1,
-    registrations
+    registrations,
+    notifications
 )
 
 @asynccontextmanager
@@ -50,6 +51,7 @@ app.include_router(dashboard.router, prefix="/api")
 app.include_router(staff.router, prefix="/api")
 app.include_router(p1.router, prefix="/api")
 app.include_router(registrations.router, prefix="/api")
+app.include_router(notifications.router, prefix="/api")
 
 @app.get("/health")
 @app.get("/api/health")
@@ -70,8 +72,9 @@ async def serve_spa(full_path: str):
     if full_path.startswith("api/"):
         return {"detail": "Endpoint not found"}
     if os.path.exists(frontend_dist):
-        file_path = os.path.join(frontend_dist, full_path)
-        if full_path and os.path.exists(file_path) and os.path.isfile(file_path):
+        real_dist = os.path.realpath(frontend_dist)
+        file_path = os.path.realpath(os.path.join(real_dist, full_path))
+        if full_path and file_path.startswith(real_dist + os.sep) and os.path.isfile(file_path):
             return FileResponse(file_path)
         index_file = os.path.join(frontend_dist, "index.html")
         if os.path.exists(index_file):

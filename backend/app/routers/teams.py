@@ -18,6 +18,7 @@ from app.services.skill_matcher import (
     normalize_skill_set,
     match_candidate_for_missing_skill
 )
+from app.services.notification_service import create_notification
 
 router = APIRouter(prefix="/teams", tags=["Smart Team Formation"])
 
@@ -255,6 +256,7 @@ def get_team_skills_panel(id: int, session: Session = Depends(get_session)):
 def find_candidates_for_team_skill(
     id: int,
     skill: str = Query(..., description="The missing skill to find candidates for"),
+    current_user: User = Depends(require_role("student")),
     session: Session = Depends(get_session)
 ):
     """
@@ -388,6 +390,17 @@ def invite_student_to_team(
     )
     session.add(req)
     session.commit()
+
+    create_notification(
+        session=session,
+        user=target_user,
+        notif_type="team_invite",
+        title=f"Team invitation: {team.name}",
+        message=f"{current_user.name} invited you to join '{team.name}'.",
+        link=f"/teams/{team.id}",
+        send_email=True,
+    )
+
     return {"message": f"Invitation sent to {target_user.name}", "request_id": req.id}
 
 @router.patch("/requests/{request_id}")

@@ -6,19 +6,22 @@ Handles native in-app registration with dual-mode checkout:
   - External link: track Google Form / external portal registrations
 """
 import json
+import re
 import uuid
 import random
 import string
 from datetime import datetime, timezone
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlmodel import Session, select
 
+from app.config import settings
 from app.database import get_session
 from app.models import User, Opportunity, EventRegistration
 from app.schemas import EventRegistrationCreate, EventRegistrationRead
 from app.dependencies import require_role, get_current_user
-from app.services.status_engine import compute_opportunity_status
+from app.services.status_engine import compute_opportunity_status, normalize_utc
+from app.services.notification_service import create_notification
 
 router = APIRouter(prefix="/events", tags=["Event Registration"])
 
@@ -75,76 +78,131 @@ def register_for_event(
     if comp_status == "invalid_deadline":
         raise HTTPException(status_code=400, detail="Event has no deadline specified; registration is blocked")
 
-    # Duplicate prevention
+    # Duplicate prevention (allow re-registering if previous registration was cancelled)
     existing = session.exec(
         select(EventRegistration).where(
             EventRegistration.user_id == current_user.id,
             EventRegistration.opportunity_id == opp_id
         )
     ).first()
-    if existing:
+    if existing and existing.status != "cancelled":
         raise HTTPException(
-            status_code=409,
+            status_code=status.HTTP_409_CONFLICT,
             detail="You are already registered for this event",
             headers={"X-Ticket-Code": existing.ticket_code}
         )
 
     # Payment validation for paid events
-    is_paid = getattr(opp, "is_paid", False)
-    fee = getattr(opp, "fee_amount", 0.0)
+    is_paid = bool(getattr(opp, "is_paid", False))
+    fee = float(getattr(opp, "fee_amount", 0.0) or 0.0)
+    reg_type = getattr(opp, "registration_type", "both") or "both"
+    has_external_link = bool(opp.registration_link and opp.registration_link.strip())
 
+    reg_status = "confirmed"
     payment_status = "free"
     amount_paid = 0.0
     payment_ref = None
+    chosen_method = data.payment_method or "free"
 
     if is_paid and fee > 0:
-        if data.payment_method == "upi_utr":
-            if not data.payment_reference or len(data.payment_reference.strip()) < 6:
-                raise HTTPException(status_code=400, detail="Please enter a valid UPI transaction reference (UTR number)")
-            payment_status = "paid_upi"
-            amount_paid = data.amount_paid or fee
-            payment_ref = data.payment_reference.strip()
+        if chosen_method == "upi_utr":
+            raw_utr = (data.payment_reference or "").strip().upper()
+            if not re.fullmatch(r"[A-Z0-9]{12,22}", raw_utr):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Please enter a valid 12 to 22 character alphanumeric UPI UTR reference number"
+                )
+            if data.amount_paid is not None and float(data.amount_paid) < fee:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Paid amount cannot be less than the event fee (₹{fee})"
+                )
+            # Prevent UTR replay across users or events
+            duplicate_utr = session.exec(
+                select(EventRegistration).where(
+                    EventRegistration.payment_reference == raw_utr,
+                    EventRegistration.status != "cancelled",
+                    EventRegistration.status != "rejected",
+                )
+            ).first()
+            if duplicate_utr:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This UPI UTR reference has already been used for another registration"
+                )
+            reg_status = "pending_verification"
+            payment_status = "pending_upi_verification"
+            amount_paid = fee
+            payment_ref = raw_utr
 
-        elif data.payment_method == "demo_instant":
-            # Demo / Test mode — instant confirmation
+        elif chosen_method == "demo_instant":
+            if not settings.ALLOW_DEMO_PAYMENTS:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Demo payments are disabled; please complete UPI payment with a valid UTR"
+                )
             payment_status = "paid_demo"
             amount_paid = fee
             payment_ref = f"DEMO-TXN-{uuid.uuid4().hex[:10].upper()}"
 
-        elif data.payment_method == "google_form":
-            # Student completed external form — mark as tracked
-            payment_status = "external_form"
+        elif chosen_method == "google_form":
+            if reg_type not in ("external_link", "both") or not has_external_link:
+                raise HTTPException(
+                    status_code=400,
+                    detail="External form registration is not enabled for this event"
+                )
+            reg_status = "pending_verification"
+            payment_status = "external_form_pending"
             amount_paid = 0.0
             payment_ref = "via_external_form"
         else:
             raise HTTPException(status_code=400, detail="Invalid payment method for paid event")
     else:
-        # Free event — also accept google_form tracking
-        payment_method_val = data.payment_method or "free"
-        if payment_method_val == "google_form":
+        # Free event — also accept google_form tracking only when configured
+        if chosen_method == "google_form":
+            if reg_type not in ("external_link", "both") or not has_external_link:
+                raise HTTPException(
+                    status_code=400,
+                    detail="External form registration is not enabled for this event"
+                )
             payment_status = "external_form"
-        else:
+        elif chosen_method == "free":
             payment_status = "free"
+        else:
+            raise HTTPException(status_code=400, detail="Invalid registration method for free event")
 
     # Generate unique ticket
     ticket_code = _gen_ticket_code(opp_id)
     while session.exec(select(EventRegistration).where(EventRegistration.ticket_code == ticket_code)).first():
         ticket_code = _gen_ticket_code(opp_id)
 
-    reg = EventRegistration(
-        user_id=current_user.id,
-        opportunity_id=opp_id,
-        ticket_code=ticket_code,
-        status="confirmed",
-        payment_status=payment_status,
-        amount_paid=amount_paid,
-        payment_reference=payment_ref,
-        payment_method=data.payment_method or "free",
-        attendee_name=data.attendee_name or current_user.name,
-        attendee_email=data.attendee_email or current_user.email,
-        attendee_college=data.attendee_college or current_user.college,
-        attendee_phone=data.attendee_phone,
-    )
+    if existing and existing.status == "cancelled":
+        existing.ticket_code = ticket_code
+        existing.status = reg_status
+        existing.payment_status = payment_status
+        existing.amount_paid = amount_paid
+        existing.payment_reference = payment_ref
+        existing.payment_method = chosen_method
+        existing.attendee_name = data.attendee_name or current_user.name
+        existing.attendee_email = data.attendee_email or current_user.email
+        existing.attendee_college = data.attendee_college or current_user.college
+        existing.attendee_phone = data.attendee_phone
+        reg = existing
+    else:
+        reg = EventRegistration(
+            user_id=current_user.id,
+            opportunity_id=opp_id,
+            ticket_code=ticket_code,
+            status=reg_status,
+            payment_status=payment_status,
+            amount_paid=amount_paid,
+            payment_reference=payment_ref,
+            payment_method=chosen_method,
+            attendee_name=data.attendee_name or current_user.name,
+            attendee_email=data.attendee_email or current_user.email,
+            attendee_college=data.attendee_college or current_user.college,
+            attendee_phone=data.attendee_phone,
+        )
     session.add(reg)
     session.commit()
     session.refresh(reg)
@@ -230,10 +288,81 @@ def cancel_registration(
 
     # Only allow cancellation before event start
     opp = session.get(Opportunity, opp_id)
-    if opp and opp.start_at < datetime.now(timezone.utc):
+    if opp and normalize_utc(opp.start_at) < datetime.now(timezone.utc):
         raise HTTPException(status_code=400, detail="Cannot cancel registration after the event has started")
 
     reg.status = "cancelled"
     session.add(reg)
     session.commit()
     return None
+
+
+@router.patch("/{opp_id}/registrations/{reg_id}/verify", response_model=EventRegistrationRead)
+def verify_registration_payment(
+    opp_id: int,
+    reg_id: int,
+    decision: str = Query(..., description="'approve' or 'reject'"),
+    current_user: User = Depends(require_role("ambassador", "coordinator", "organizer")),
+    session: Session = Depends(get_session),
+):
+    """Verify or reject a pending UPI/external payment registration (staff/organizer only)."""
+    opp = session.get(Opportunity, opp_id)
+    if not opp:
+        raise HTTPException(status_code=404, detail="Event not found")
+
+    if current_user.role == "organizer" and opp.posted_by != current_user.id:
+        raise HTTPException(status_code=403, detail="You can only verify registrations for your own events")
+    if current_user.role == "ambassador" and opp.posted_by != current_user.id and (
+        not current_user.college or opp.college != current_user.college
+    ):
+        raise HTTPException(status_code=403, detail="You can only verify registrations for your college events")
+    if current_user.role == "coordinator" and opp.posted_by != current_user.id and (
+        not current_user.section or opp.section != current_user.section
+    ):
+        raise HTTPException(status_code=403, detail="You can only verify registrations for your section events")
+
+    reg = session.get(EventRegistration, reg_id)
+    if not reg or reg.opportunity_id != opp_id:
+        raise HTTPException(status_code=404, detail="Registration not found for this event")
+
+    action = decision.strip().lower()
+    if action == "approve":
+        reg.status = "confirmed"
+        reg.payment_status = "paid_upi" if reg.payment_method == "upi_utr" else "external_form"
+        if reg.payment_method == "upi_utr":
+            reg.amount_paid = float(getattr(opp, "fee_amount", 0.0) or 0.0)
+    elif action == "reject":
+        reg.status = "rejected"
+        reg.payment_status = "payment_rejected"
+        reg.amount_paid = 0.0
+    else:
+        raise HTTPException(status_code=422, detail="decision must be 'approve' or 'reject'")
+
+    session.add(reg)
+    session.commit()
+    session.refresh(reg)
+
+    student = session.get(User, reg.user_id)
+    if student:
+        if action == "approve":
+            create_notification(
+                session=session,
+                user=student,
+                notif_type="payment_verification",
+                title=f"Payment verified: {opp.title}",
+                message=f"Your payment for '{opp.title}' is verified. Ticket {reg.ticket_code} is confirmed.",
+                link=f"/opportunities/{opp.id}",
+                send_email=True,
+            )
+        else:
+            create_notification(
+                session=session,
+                user=student,
+                notif_type="payment_verification",
+                title=f"Payment verification failed: {opp.title}",
+                message=f"Your payment reference for '{opp.title}' could not be verified. Please re-submit a valid UTR.",
+                link=f"/opportunities/{opp.id}",
+                send_email=True,
+            )
+
+    return _format_registration(reg, opp)

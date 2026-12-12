@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import uuid
 from typing import Optional
@@ -152,8 +153,9 @@ async def analyze_resume(
             detail="Could not extract readable text from resume. Please verify the file or use manual entry."
         )
 
-    # Save file securely to uploads folder with unique ID
-    saved_filename = f"{current_user.id}_{uuid.uuid4().hex[:8]}_{filename}"
+    # Save file securely to uploads folder with sanitized basename and unique ID
+    safe_basename = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(filename)) or "resume"
+    saved_filename = f"{current_user.id}_{uuid.uuid4().hex[:8]}_{safe_basename}"
     file_path = os.path.join(settings.UPLOAD_DIR, saved_filename)
     with open(file_path, "wb") as f:
         f.write(contents)

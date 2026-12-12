@@ -123,6 +123,8 @@ export const api = {
   getMyTicket: (oppId) => request(`/events/${oppId}/my-ticket`),
   getMyTickets: () => request('/events/my-tickets'),
   getEventAttendees: (oppId) => request(`/events/${oppId}/attendees`),
+  verifyRegistration: (oppId, regId, decision) =>
+    request(`/events/${oppId}/registrations/${regId}/verify?decision=${encodeURIComponent(decision)}`, { method: 'PATCH' }),
   cancelRegistration: (oppId) => request(`/events/${oppId}/cancel`, { method: 'DELETE' }),
 
   // Applications
@@ -168,4 +170,9 @@ export const api = {
   getRecommendations: () => request('/p1/recommendations'),
   generateLinkedInDraft: (oppId, reflection) => request(`/p1/linkedin-draft/${oppId}`, { method: 'POST', body: JSON.stringify({ reflection }) }),
   getActivityStream: () => request('/p1/activity-stream'),
+
+  // Notifications
+  getNotifications: () => request('/notifications'),
+  markNotificationRead: (id) => request(`/notifications/${id}/read`, { method: 'PATCH' }),
+  markAllNotificationsRead: () => request('/notifications/read-all', { method: 'POST' }),
 };

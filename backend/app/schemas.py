@@ -323,3 +323,23 @@ class LinkedInDraftRequest(BaseModel):
 class LinkedInDraftResponse(BaseModel):
     draft: str
     source: str  # "gemini" or "template"
+
+
+# --- Notification Schemas ---
+class NotificationRead(BaseModel):
+    id: int
+    type: str
+    title: str
+    message: str
+    link: Optional[str] = None
+    is_read: bool
+    email_sent: bool
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class NotificationListResponse(BaseModel):
+    unread_count: int
+    notifications: List[NotificationRead]
