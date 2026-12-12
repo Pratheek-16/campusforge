@@ -141,9 +141,22 @@ export const AmbassadorCoordinator = () => {
     setSuccessMessage('');
 
     try {
-      if (!form.title.trim()) throw new Error('Please enter an event title');
-      if (!form.description.trim()) throw new Error('Please enter a description for the event');
+      if (!form.title.trim() || form.title.trim().length < 3) {
+        throw new Error('Event title must be at least 3 characters');
+      }
+      if (!form.description.trim() || form.description.trim().length < 10) {
+        throw new Error('Event description must be at least 10 characters');
+      }
+      if (!form.organizer_name.trim() || form.organizer_name.trim().length < 2) {
+        throw new Error('Please enter an organizer name (at least 2 characters)');
+      }
       if (!form.start_at) throw new Error('Please specify the event start date');
+      if (form.end_at && new Date(form.end_at) < new Date(form.start_at)) {
+        throw new Error('End date & time cannot be earlier than start date & time');
+      }
+      if (form.deadline_at && form.end_at && new Date(form.deadline_at) > new Date(form.end_at)) {
+        throw new Error('Registration deadline cannot be after the end date & time');
+      }
 
       const payload = {
         title: form.title.trim(),
@@ -519,6 +532,7 @@ export const AmbassadorCoordinator = () => {
                 <input
                   type="text"
                   required
+                  minLength={3}
                   placeholder="e.g. National Inter-College Hackathon 2026"
                   value={form.title}
                   onChange={(e) => setForm({ ...form, title: e.target.value })}
@@ -565,10 +579,12 @@ export const AmbassadorCoordinator = () => {
 
               <label className="flex flex-col gap-1.5">
                 <span className="font-label text-label-md text-light-on-surface">
-                  Event description &amp; agenda *
+                  Event description &amp; agenda *{' '}
+                  <span className="text-light-on-surface-variant font-normal">(min 10 chars)</span>
                 </span>
                 <textarea
                   required
+                  minLength={10}
                   rows={3}
                   placeholder="Provide details about the event, rules, eligibility, and participant outcomes..."
                   value={form.description}

@@ -7,6 +7,30 @@ if (rawUrl && rawUrl !== '/api') {
 }
 const BASE_URL = rawUrl;
 
+function formatApiErrorDetail(errorData) {
+  if (!errorData) return 'An error occurred';
+  const detail = errorData.detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') {
+        const field = Array.isArray(item.loc)
+          ? item.loc.filter((part) => part !== 'body').join('.')
+          : '';
+        const msg = item.msg || item.message || JSON.stringify(item);
+        return field ? `${field}: ${msg}` : msg;
+      }
+      return String(item);
+    });
+    return messages.filter(Boolean).join('; ') || 'Validation error';
+  }
+  if (typeof detail === 'string') return detail;
+  if (detail && typeof detail === 'object') {
+    return detail.message || JSON.stringify(detail);
+  }
+  return errorData.message || JSON.stringify(errorData);
+}
+
 async function request(endpoint, options = {}) {
   const token = localStorage.getItem('token');
   const headers = {
@@ -33,7 +57,7 @@ async function request(endpoint, options = {}) {
     let errorDetail = 'An error occurred';
     try {
       const errorData = await response.json();
-      errorDetail = errorData.detail || errorData.message || JSON.stringify(errorData);
+      errorDetail = formatApiErrorDetail(errorData);
     } catch {
       errorDetail = `HTTP ${response.status}: ${response.statusText}`;
     }

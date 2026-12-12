@@ -32,10 +32,14 @@ export const AuthProvider = ({ children }) => {
       setUser(me);
       return me;
     } catch (err) {
-      console.error('Failed to refresh user session:', err);
+      if (err?.status === 401) {
+        logout();
+      } else {
+        console.error('Failed to refresh user session:', err);
+      }
       return null;
     }
-  }, []);
+  }, [logout]);
 
   useEffect(() => {
     async function loadUser() {
@@ -44,7 +48,9 @@ export const AuthProvider = ({ children }) => {
           const me = await api.getMe();
           setUser(me);
         } catch (err) {
-          console.error('Failed to restore user session:', err);
+          if (err?.status !== 401) {
+            console.error('Failed to restore user session:', err);
+          }
           logout();
         }
       }
